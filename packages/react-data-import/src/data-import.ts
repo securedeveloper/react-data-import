@@ -47,7 +47,10 @@ export type DataImportProps<Row> = ImportOptions<Row> & {
    * directories skipped), once per chosen or dropped file, before reading
    * starts. Also called for a file that is then refused (a limit, an
    * unsupported format), so its name and size can go in the error text.
-   * Keep it to read the same file again with other options.
+   * Keep it to read the same file again with other options (that reads the
+   * file from disk again, so it can fail; handle the rejection).
+   * If it throws, the file is not read and the error is the app's: it
+   * propagates from the event handler and is not passed to `onError`.
    */
   onFile?: ((file: File) => void) | undefined;
   /** Without it, errors go to console.error. Aborts are not errors. */

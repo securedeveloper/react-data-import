@@ -16,9 +16,12 @@ export interface UseDataImport<Row> {
   /**
    * The `File` given to the last `importFile` call, set when it starts and
    * kept after it (done, error, abort, `applyMapping`) until the next
-   * `importFile` or `reset()`. `null` when that input wasn't a `File` (bytes,
-   * text, a plain `Blob`). Pass it to `importFile`/`previewFile` again to read
-   * the same file with other options.
+   * `importFile` or `reset()`. `null` unless that input was a `File` (it has
+   * `name` and `lastModified`): bytes, text and any `Blob`, also one given a
+   * `name`, give `null`. Pass it to `importFile`/`previewFile` again to read
+   * the same file with other options. That reads the file from disk again, so
+   * it can reject (`NotReadableError` in Chromium) or see new contents if the
+   * file changed since it was chosen; `applyMapping` uses the kept bytes.
    */
   file: File | null;
   /**
@@ -90,6 +93,9 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
     try {
       // Keep the bytes, so applyMapping doesn't read the file again.
       const kept = typeof input === 'object' && input !== null && 'arrayBuffer' in input && typeof input.arrayBuffer === 'function' && !(input instanceof Uint8Array) ? await keepBytes(input, options) : { input, options };
+      // Overtaken while the file was read (a newer import, abort, reset or
+      // unmount): keep nothing, so applyMapping can't pick up these bytes.
+      if (controller.current !== ac || ac.signal.aborted) throw ac.signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
       last.current = kept;
       const result = await importFileFn<Row>(kept.input, {
         ...kept.options,

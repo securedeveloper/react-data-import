@@ -69,4 +69,30 @@ describe('README examples', () => {
     await waitFor(() => expect(screen.getByText('Name, Age')).toBeTruthy());
     expect(picker.value).toBe('1');
   });
+
+  it('onFile example: a failed re-read is shown; a new file hides the old result until it is read', async () => {
+    const file = csv('Q1,Q2\nName,Age\nAda,36\n', 'people.csv');
+    const bytes = await file.arrayBuffer();
+    const read = vi.spyOn(file, 'arrayBuffer').mockResolvedValueOnce(bytes).mockRejectedValueOnce(new DOMException('The file could not be read.', 'NotReadableError'));
+    render(<HeaderRowPicker />);
+    const input = screen.getByLabelText('Choose a spreadsheet');
+    fireEvent.change(input, { target: { files: [file] } });
+    const picker = (await screen.findByLabelText(/Header row in people\.csv/)) as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: '1' } });
+    expect((await screen.findByRole('alert')).textContent).toBe('The file could not be read.');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Q1, Q2')).toBeTruthy(); // the last good result stays
+
+    const next = csv('A,B\n1,2\n', 'next.csv');
+    const nextBytes = await next.arrayBuffer();
+    let release!: () => void;
+    vi.spyOn(next, 'arrayBuffer').mockImplementation(() => new Promise<ArrayBuffer>((r) => (release = () => r(nextBytes))));
+    fireEvent.change(input, { target: { files: [next] } });
+    expect(screen.queryByLabelText(/Header row in/)).toBeNull();
+    expect(screen.queryByText('Q1, Q2')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    release();
+    expect(await screen.findByLabelText(/Header row in next\.csv/)).toBeTruthy();
+    expect(screen.getByText('A, B')).toBeTruthy();
+  });
 });

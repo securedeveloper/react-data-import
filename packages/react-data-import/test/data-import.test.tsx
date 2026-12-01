@@ -273,5 +273,98 @@ describe('<DataImport>', () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(onFile).not.toHaveBeenCalled();
     });
+
+    it('a second file chosen while the first is read: onFile twice, file ends as the second, no onError for the aborted first', async () => {
+      const first = csv('first.csv');
+      const bytes = await first.arrayBuffer();
+      let release!: () => void;
+      vi.spyOn(first, 'arrayBuffer').mockImplementation(() => new Promise<ArrayBuffer>((r) => (release = () => r(bytes))));
+      const second = csv('second.csv');
+      const onFile = vi.fn();
+      const onImported = vi.fn();
+      const onError = vi.fn();
+      render(<Zone onFile={onFile} onImported={onImported} onError={onError} />);
+      fireEvent.change(screen.getByTestId('in'), { target: { files: [first] } });
+      expect(screen.getByTestId('file').textContent).toBe(`first.csv:${first.size}`);
+      fireEvent.change(screen.getByTestId('in'), { target: { files: [second] } });
+      await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
+      expect((onImported.mock.calls[0]![0] as ImportResult).meta.fileName).toBe('second.csv');
+      await act(async () => {
+        release();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(onFile.mock.calls).toEqual([[first], [second]]);
+      expect(screen.getByTestId('file').textContent).toBe(`second.csv:${second.size}`);
+      expect(onImported).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('the latest onFile prop is called when its identity changes between renders', async () => {
+      const before = vi.fn();
+      const after = vi.fn();
+      const onImported = vi.fn();
+      const { rerender } = render(<Zone onFile={before} onImported={onImported} />);
+      rerender(<Zone onFile={after} onImported={onImported} />);
+      const f = csv();
+      fireEvent.change(screen.getByTestId('in'), { target: { files: [f] } });
+      expect(before).not.toHaveBeenCalled();
+      expect(after.mock.calls).toEqual([[f]]);
+      await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
+    });
+
+    it('StrictMode: onFile once per choice', async () => {
+      const onFile = vi.fn();
+      const onImported = vi.fn();
+      render(
+        <StrictMode>
+          <Zone onFile={onFile} onImported={onImported} />
+        </StrictMode>,
+      );
+      const a = csv('a.csv');
+      const b = csv('b.csv');
+      fireEvent.change(screen.getByTestId('in'), { target: { files: [a] } });
+      await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
+      fireEvent.drop(screen.getByTestId('zone'), dropEvent([b]));
+      await waitFor(() => expect(onImported).toHaveBeenCalledTimes(2));
+      expect(onFile.mock.calls).toEqual([[a], [b]]);
+      expect(screen.getByTestId('file').textContent).toBe(`b.csv:${b.size}`);
+    });
+
+    it('an onFile that throws: the file is not read, the error is the app\'s (not sent to onError)', async () => {
+      const boom = new Error('app bug');
+      const f = csv();
+      const read = vi.spyOn(f, 'arrayBuffer');
+      const onImported = vi.fn();
+      const onError = vi.fn();
+      const seen: unknown[] = [];
+      const onWindowError = (e: ErrorEvent) => {
+        seen.push(e.error);
+        e.preventDefault();
+      };
+      window.addEventListener('error', onWindowError);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(
+        <Zone
+          onFile={() => {
+            throw boom;
+          }}
+          onImported={onImported}
+          onError={onError}
+        />,
+      );
+      try {
+        fireEvent.change(screen.getByTestId('in'), { target: { files: [f] } });
+      } catch (e) {
+        seen.push(e);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      window.removeEventListener('error', onWindowError);
+      log.mockRestore();
+      expect(seen).toContain(boom);
+      expect(read).not.toHaveBeenCalled();
+      expect(onImported).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+      expect(screen.getByTestId('file').textContent).toBe('none');
+    });
   });
 });
