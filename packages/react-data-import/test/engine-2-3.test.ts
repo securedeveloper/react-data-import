@@ -9,14 +9,14 @@ const midnight = new Date(Date.UTC(2026, 9, 31));
 
 describe("a forced 'day' type", () => {
   it('keeps only the calendar day of CSV text with a time (schema field)', async () => {
-    const r = await importFile('When\n31.10.2026 08:15\n', { locale: { ...dmy, dateSeparators: ['.'] }, dateZone: 'utc', schema: { fields: { When: { type: 'day' } } } });
+    const r = await importFile('When\n31.10.2026 08:15\n', { locale: { ...dmy }, dateZone: 'utc', schema: { fields: { When: { type: 'day' } } } });
     expect(r.issues).toEqual([]);
     expect(r.columns[0]).toMatchObject({ key: 'When', type: 'day' });
     expect(r.data[0]?.When).toEqual(midnight);
   });
 
   it("works through the 'types' option too", async () => {
-    const r = await importFile('When\n31.10.2026 08:15\n', { locale: { ...dmy, dateSeparators: ['.'] }, dateZone: 'utc', types: { When: 'day' } });
+    const r = await importFile('When\n31.10.2026 08:15\n', { locale: { ...dmy }, dateZone: 'utc', types: { When: 'day' } });
     expect(r.data[0]?.When).toEqual(midnight);
   });
 
