@@ -14,6 +14,14 @@ export interface UseDataImport<Row> {
   /** The error of the last failed import (aborts excluded); cleared when a new import starts. */
   error: unknown;
   /**
+   * The `File` given to the last `importFile` call, set when it starts and
+   * kept after it (done, error, abort, `applyMapping`) until the next
+   * `importFile` or `reset()`. `null` when that input wasn't a `File` (bytes,
+   * text, a plain `Blob`). Pass it to `importFile`/`previewFile` again to read
+   * the same file with other options.
+   */
+  file: File | null;
+  /**
    * Imports the last input again with this mapping. The file is not read
    * again: its bytes are kept in memory from the first import.
    */
@@ -28,7 +36,15 @@ interface State<Row> {
   progress: ImportProgress | null;
   result: ImportResult<Row> | null;
   error: unknown;
+  file: File | null;
 }
+
+/** A File (has a name and lastModified), also from another realm; not a plain Blob. */
+const asFile = (input: ImportInput): File | null => {
+  if (typeof input !== 'object' || input === null || input instanceof Uint8Array || input instanceof ArrayBuffer) return null;
+  const f = input as Partial<File>;
+  return typeof f.arrayBuffer === 'function' && typeof f.name === 'string' && typeof f.lastModified === 'number' ? (input as File) : null;
+};
 
 const isAbort = (err: unknown): boolean => typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError';
 
@@ -38,7 +54,7 @@ function statusOf(result: ImportResult<unknown>, options: ImportOptions<unknown>
 }
 
 export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOptions<Row>): UseDataImport<Row> {
-  const [state, setState] = useState<State<Row>>({ status: 'idle', progress: null, result: null, error: undefined });
+  const [state, setState] = useState<State<Row>>({ status: 'idle', progress: null, result: null, error: undefined, file: null });
   const defaultsRef = useRef(defaults);
   defaultsRef.current = defaults;
   const mounted = useRef(false);
@@ -57,7 +73,8 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
     };
   }, []);
 
-  const run = useCallback(async (input: ImportInput, options: ImportOptions<Row>): Promise<ImportResult<Row>> => {
+  // `file`: the File to show in state for a new importFile call; undefined keeps it (applyMapping).
+  const run = useCallback(async (input: ImportInput, options: ImportOptions<Row>, file?: File | null): Promise<ImportResult<Row>> => {
     // One import at a time: a new one aborts the one in flight.
     controller.current?.abort();
     const ac = new AbortController();
@@ -67,7 +84,7 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
       if (external.aborted) ac.abort(external.reason);
       else external.addEventListener('abort', () => ac.abort(external.reason), { once: true });
     }
-    if (mounted.current) setState((s) => ({ ...s, status: 'reading', progress: null, error: undefined }));
+    if (mounted.current) setState((s) => ({ ...s, status: 'reading', progress: null, error: undefined, ...(file !== undefined ? { file } : {}) }));
     const userProgress = options.onProgress;
     const live = (): boolean => mounted.current && controller.current === ac;
     try {
@@ -82,7 +99,7 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
           if (live()) setState((s) => ({ ...s, progress: p }));
         },
       });
-      if (live()) setState({ status: statusOf(result as ImportResult<unknown>, options as ImportOptions<unknown>), progress: null, result, error: undefined });
+      if (live()) setState((s) => ({ status: statusOf(result as ImportResult<unknown>, options as ImportOptions<unknown>), progress: null, result, error: undefined, file: s.file }));
       return result;
     } catch (err) {
       if (live()) setState((s) => (isAbort(err) || ac.signal.aborted ? { ...s, status: 'idle', progress: null } : { ...s, status: 'error', progress: null, error: err }));
@@ -93,7 +110,7 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
   }, []);
 
   const importFile = useCallback(
-    (input: ImportInput, options?: ImportOptions<Row>): Promise<ImportResult<Row>> => run(input, { ...defaultsRef.current, ...options }),
+    (input: ImportInput, options?: ImportOptions<Row>): Promise<ImportResult<Row>> => run(input, { ...defaultsRef.current, ...options }, asFile(input)),
     [run],
   );
 
@@ -114,7 +131,7 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
     controller.current?.abort();
     controller.current = null;
     last.current = null;
-    if (mounted.current) setState({ status: 'idle', progress: null, result: null, error: undefined });
+    if (mounted.current) setState({ status: 'idle', progress: null, result: null, error: undefined, file: null });
   }, []);
 
   return { importFile, applyMapping, abort, reset, ...state };

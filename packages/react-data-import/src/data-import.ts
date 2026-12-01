@@ -32,10 +32,24 @@ export interface DataImportRenderApi<Row> {
   progress: ImportProgress | null;
   result: ImportResult<Row> | null;
   error: unknown;
+  /**
+   * The `File` the component chose to read (the first file, directories
+   * skipped), from the input or a drop. Set when reading starts and kept,
+   * also when the import fails, until the next file is chosen.
+   */
+  file: File | null;
 }
 
 export type DataImportProps<Row> = ImportOptions<Row> & {
   onImported?: ((result: ImportResult<Row>) => void) | undefined;
+  /**
+   * Called with the `File` the component is about to read (the first file,
+   * directories skipped), once per chosen or dropped file, before reading
+   * starts. Also called for a file that is then refused (a limit, an
+   * unsupported format), so its name and size can go in the error text.
+   * Keep it to read the same file again with other options.
+   */
+  onFile?: ((file: File) => void) | undefined;
   /** Without it, errors go to console.error. Aborts are not errors. */
   onError?: ((error: unknown) => void) | undefined;
   /** Passed to the file input. Default: '.xlsx,.xlsm,.xltx,.xltm,.csv,.tsv,.txt'. A convenience for the dialog, not a check. */
@@ -102,7 +116,7 @@ export function DataImport<Row = Record<string, unknown>>(props: DataImportProps
 
   const run = useCallback(
     (file: File, extra: number): void => {
-      const { onImported, onError, accept: _a, disabled: _d, inputLabel: _l, children: _c, ...options } = latest.current;
+      const { onImported, onError, onFile: _f, accept: _a, disabled: _d, inputLabel: _l, children: _c, ...options } = latest.current;
       hook.importFile(file, options).then(
         (result) => {
           let out = result;
@@ -126,7 +140,9 @@ export function DataImport<Row = Record<string, unknown>>(props: DataImportProps
   const take = useCallback(
     (files: File[]): void => {
       if (latest.current.disabled || files.length === 0) return;
-      run(files[0]!, files.length - 1);
+      const file = files[0]!;
+      latest.current.onFile?.(file);
+      run(file, files.length - 1);
     },
     [run],
   );
@@ -198,7 +214,7 @@ export function DataImport<Row = Record<string, unknown>>(props: DataImportProps
   }, []);
 
   const result = hook.result && ignored && ignored.result === hook.result ? { ...hook.result, issues: [...hook.result.issues, ignored.issue] } : hook.result;
-  const api: DataImportRenderApi<Row> = { getRootProps, getInputProps, open, isDragging, status: hook.status, progress: hook.progress, result, error: hook.error };
+  const api: DataImportRenderApi<Row> = { getRootProps, getInputProps, open, isDragging, status: hook.status, progress: hook.progress, result, error: hook.error, file: hook.file };
 
   const { children, inputLabel } = props;
   const content: ReactNode =

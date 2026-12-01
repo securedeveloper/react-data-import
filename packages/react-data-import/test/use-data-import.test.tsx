@@ -118,6 +118,42 @@ describe('useDataImport', () => {
     await expect(api.current!.applyMapping({})).rejects.toThrow(TypeError);
   });
 
+  it('file: the File of the last importFile call, kept through mapping and errors, cleared by reset (RDI-24)', async () => {
+    const { api, status } = setup();
+    expect(api.current!.file).toBeNull();
+    const file = new File(['Mail,Name\nada@x.org,Ada\n'], 'p.csv', { type: 'text/csv' });
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = api.current!.importFile(file, { schema: { fields: { email: { required: true }, name: {} } } });
+    });
+    expect(status()).toBe('reading');
+    expect(api.current!.file).toBe(file); // set when the import starts
+    await act(async () => {
+      await pending;
+    });
+    expect(status()).toBe('mapping');
+    expect(api.current!.file).toBe(file);
+    await act(async () => {
+      await api.current!.applyMapping({ email: 'Mail' });
+    });
+    expect(status()).toBe('done');
+    expect(api.current!.file).toBe(file);
+    act(() => api.current!.reset());
+    expect(api.current!.file).toBeNull();
+
+    const big = new File(['a,b\n1,2\n'], 'big.csv', { type: 'text/csv' });
+    await act(async () => {
+      await api.current!.importFile(big, { maxFileBytes: 2 }).catch(() => undefined);
+    });
+    expect(status()).toBe('error');
+    expect(api.current!.file).toBe(big);
+
+    await act(async () => {
+      await api.current!.importFile('a\n1');
+    });
+    expect(api.current!.file).toBeNull(); // text, bytes and plain Blobs are not files
+  });
+
   it('unmount aborts the import, with no state update afterwards', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { api, unmount } = setup();

@@ -1,9 +1,10 @@
 // The README examples (../../examples) run here, so the recipes do what the guide says.
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readWithArkType } from '../../../examples/arktype';
 import { describe as describeIssue, load } from '../../../examples/issues';
 import { readContacts } from '../../../examples/import-file';
 import { ContactsUpload } from '../../../examples/quick-start';
+import { HeaderRowPicker } from '../../../examples/read-again';
 import { readOrders } from '../../../examples/row-function';
 import { readWithValibot } from '../../../examples/valibot';
 import { readWithZod } from '../../../examples/zod';
@@ -56,5 +57,16 @@ describe('README examples', () => {
     render(<ContactsUpload />);
     expect(screen.getByLabelText('Choose a spreadsheet')).toHaveProperty('type', 'file');
     expect(screen.getByText('0 rows imported')).toBeTruthy();
+  });
+
+  it('onFile: the same file read again with another header row', async () => {
+    render(<HeaderRowPicker />);
+    fireEvent.change(screen.getByLabelText('Choose a spreadsheet'), { target: { files: [csv('Q1,Q2\nName,Age\nAda,36\n', 'people.csv')] } });
+    const picker = (await screen.findByLabelText(/Header row in people\.csv/)) as HTMLSelectElement;
+    expect(picker.value).toBe('0');
+    expect(screen.getByText('Q1, Q2')).toBeTruthy();
+    fireEvent.change(picker, { target: { value: '1' } });
+    await waitFor(() => expect(screen.getByText('Name, Age')).toBeTruthy());
+    expect(picker.value).toBe('1');
   });
 });
