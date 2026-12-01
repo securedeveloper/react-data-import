@@ -337,6 +337,8 @@ export interface UseDataImport<Row> {
   progress: ImportProgress | null;
   result: ImportResult<Row> | null;
   error: unknown;
+  /** The File given to the last importFile call; null unless the input is a File (name and lastModified). Cleared by reset(). */
+  file: File | null;
   /** With a schema and a missing required field, status is 'mapping' until this is called. */
   applyMapping(mapping: ColumnMapping): Promise<ImportResult<Row>>;
   abort(reason?: unknown): void;
@@ -348,7 +350,8 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
 
 - The same contract as react-data-export's `useExcelExport` (RDE §5): stable function identities, an `AbortController` per call linked to `options.signal`, abort on unmount, StrictMode-safe "mounted" tracking, and aborts that are neither errors nor `status: 'error'`.
 - **`'mapping'`** is the only new state. It's entered when a schema is given and the automatic mapping leaves a required field unmapped. `result` then holds the rows mapped so far and the `MAPPING_MISSING` issues; validators don't add issues for the unmapped fields ([§7](#7-validation)). If a validator rejects every row, `data` is empty, but `useColumnMapping` still shows samples from the file ([§8.3](#83-usecolumnmapping-headless)). `applyMapping` imports again with the new mapping from the bytes the hook kept in memory, so the file is not read again. Steps 2–8 do run again: forced field types must convert from the file's own values, not from values already converted, so the import isn't split at step 7. The kept bytes are released by `reset()` or the next import.
-- A new `importFile` call aborts the one in flight. An import replaces the previous result: one file at a time, which is what a form field means.
+- A new `importFile` call aborts the one in flight, also while it is still reading the file: an import overtaken that way (or by `abort()`, `reset()` or unmount) keeps nothing for `applyMapping`. An import replaces the previous result: one file at a time, which is what a form field means.
+- **`file`** (since 1.1) is the `File` given to the last `importFile` call. It is set when that import starts and kept whatever happens to it (done, `'mapping'`, `applyMapping`, an error, an abort) until the next `importFile` call or `reset()`. It is `null` unless that input was a `File`, meaning it has `name` and `lastModified`: bytes, text and any `Blob`, also a `Blob` given a `name`, give `null`. It is the object itself, not a copy, so `importFile(file, otherOptions)` or `previewFile(file)` reads the same file again with other options. Reading again reads the file from disk, not from memory: it can fail (Chromium, for example, rejects with `NotReadableError` when the file was moved or changed after it was chosen) or return the new contents if the file changed on disk, so handle the rejection. `applyMapping` uses the bytes the hook kept and is not affected.
 
 ### 8.2 `<DataImport>` (unstyled)
 
@@ -356,6 +359,8 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
 export type DataImportProps<Row> = ImportOptions<Row> & {
   onImported?: (result: ImportResult<Row>) => void;
   onError?: (error: unknown) => void;
+  /** The File about to be read: the first file, directories skipped. Before reading starts. */
+  onFile?: (file: File) => void;
   /** Passed to the file input. Default: '.xlsx,.xlsm,.xltx,.xltm,.csv,.tsv,.txt'. */
   accept?: string;
   disabled?: boolean;
@@ -377,6 +382,8 @@ export interface DataImportRenderApi<Row> {
   progress: ImportProgress | null;
   result: ImportResult<Row> | null;
   error: unknown;
+  /** The File being read or last read; null until a file is chosen. */
+  file: File | null;
 }
 ```
 
@@ -408,6 +415,7 @@ export interface DataImportRenderApi<Row> {
   - The input keeps a stable `id` (React's `useId` on 18+, a per-instance id on 17), so an app `<label htmlFor>` works too.
 - **Drops:** the first file is imported. When several files are dropped, the others are ignored, with a file-level `FILES_IGNORED` warning in `result.issues` and in what `onImported` gets ([Q12](#12-decisions)). Dropped directories are ignored. `data-dragging` is set while files are over the zone; nested elements don't make it flicker.
 - **Choosing the same file again** imports it again: the input's value is cleared after each choice.
+- **The chosen file** (since 1.1). `onFile(file)` gets the exact `File` object the component is about to read, after its own choice: the first file, directories skipped, from the input or a drop. It is called once per chosen or dropped file, synchronously, before reading starts and before `onImported` or `onError`. A drop with only directories, and anything while `disabled`, calls nothing. When several files are dropped it gets the first, and the `FILES_IGNORED` warning is unchanged. It is also called for a file that is then refused (`LIMIT_EXCEEDED` from `maxFileBytes`, `UNSUPPORTED_FORMAT`, ...), because the app may want that file's name and size for the error text. The render props carry the same object as `file` (`useDataImport`'s `file`, [§8.1](#81-usedataimport)): set when reading starts and kept, also after an error, until the next file is chosen. Use either to read the same file again with other options (another sheet, header row, delimiter or encoding) through `importFile`, `previewFile` or `useDataImport`, instead of capturing the file in your own `onChange`/`onDrop`, which can disagree with the file the component reads. Reading again reads the file from disk, not from memory: it can fail (Chromium, for example, rejects with `NotReadableError` when the file was moved or changed after it was chosen) or return the new contents if the file changed on disk, so handle the rejection. `applyMapping` uses the bytes the hook kept and is not affected. `onFile` is not an import option and is not passed to `importFile`. If `onFile` throws, the file is not read: the error is the app's, it propagates from the event handler as any React handler error does, and it is not passed to `onError`.
 - **Errors** go to `onError`, or to `console.error` without it; aborts are not errors. The import options are read from the props when the import starts.
 - **`accept`** is a convenience for the file dialog, not a check. Detection in [§3](#3-the-pipeline) decides what a file is.
 

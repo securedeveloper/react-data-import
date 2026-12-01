@@ -61,25 +61,26 @@ const schema: ImportSchema = {
 };
 
 export function Importer({ file }: { file: File }): ReactElement {
-  const { importFile: run, status, result, applyMapping } = useDataImport({ schema });
+  const { importFile: run, status, result, applyMapping, file: last } = useDataImport({ schema });
+  const again: File | null = last;
   useEffect(() => {
     run(file).catch(() => undefined);
   }, [file, run]);
   const fix: ColumnMapping = { email: 'Mail' };
-  return <output title={version} onClick={() => void applyMapping(fix)}>{status}{result?.data.length}</output>;
+  return <output title={version} onClick={() => void applyMapping(fix)}>{status}{result?.data.length}{again?.name}</output>;
 }
 
 // A Standard Schema as Zod/Valibot/ArkType declare it (structural; the real libraries have their own TS floors).
 export function DropZone({ onRows }: { onRows: (n: number) => void }): ReactElement {
   return (
-    <DataImport schema={schema} maxFileBytes={1_000_000} onImported={(r) => onRows(r.data.length)} onError={(e) => console.log(e)}>
-      {({ getRootProps, getInputProps, isDragging, status, open }: DataImportRenderApi<Record<string, unknown>>) => (
+    <DataImport schema={schema} maxFileBytes={1_000_000} onImported={(r) => onRows(r.data.length)} onError={(e) => console.log(e)} onFile={(f: File) => void previewFile(f, { rows: 5 })}>
+      {({ getRootProps, getInputProps, isDragging, status, open, file }: DataImportRenderApi<Record<string, unknown>>) => (
         <div {...getRootProps({ className: isDragging ? 'over' : '' })}>
           <label>
             File <input {...getInputProps({ 'aria-describedby': 'hint' })} />
           </label>
           <button type="button" onClick={open}>Browse</button>
-          <p role="status">{status}</p>
+          <p role="status">{status} {file ? file.name : ''}</p>
         </div>
       )}
     </DataImport>

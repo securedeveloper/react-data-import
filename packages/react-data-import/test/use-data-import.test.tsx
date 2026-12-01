@@ -118,6 +118,117 @@ describe('useDataImport', () => {
     await expect(api.current!.applyMapping({})).rejects.toThrow(TypeError);
   });
 
+  it('file: the File of the last importFile call, kept through mapping and errors, cleared by reset (RDI-24)', async () => {
+    const { api, status } = setup();
+    expect(api.current!.file).toBeNull();
+    const file = new File(['Mail,Name\nada@x.org,Ada\n'], 'p.csv', { type: 'text/csv' });
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = api.current!.importFile(file, { schema: { fields: { email: { required: true }, name: {} } } });
+    });
+    expect(status()).toBe('reading');
+    expect(api.current!.file).toBe(file); // set when the import starts
+    await act(async () => {
+      await pending;
+    });
+    expect(status()).toBe('mapping');
+    expect(api.current!.file).toBe(file);
+    await act(async () => {
+      await api.current!.applyMapping({ email: 'Mail' });
+    });
+    expect(status()).toBe('done');
+    expect(api.current!.file).toBe(file);
+    act(() => api.current!.reset());
+    expect(api.current!.file).toBeNull();
+
+    const big = new File(['a,b\n1,2\n'], 'big.csv', { type: 'text/csv' });
+    await act(async () => {
+      await api.current!.importFile(big, { maxFileBytes: 2 }).catch(() => undefined);
+    });
+    expect(status()).toBe('error');
+    expect(api.current!.file).toBe(big);
+
+    await act(async () => {
+      await api.current!.importFile('a\n1');
+    });
+    expect(api.current!.file).toBeNull(); // text, bytes and plain Blobs are not files
+  });
+
+  // A File whose bytes arrive when the test says so.
+  const slowFile = (text: string, name: string) => {
+    const file = new File([text], name, { type: 'text/csv' });
+    const bytes = new TextEncoder().encode(text).buffer;
+    let release!: () => void;
+    vi.spyOn(file, 'arrayBuffer').mockImplementation(() => new Promise<ArrayBuffer>((r) => (release = () => r(bytes))));
+    return { file, release: () => release() };
+  };
+
+  it('an import overtaken while its file is read does not replace the kept input: applyMapping uses the newer one (RDI-24)', async () => {
+    const { api, status } = setup();
+    const schema = { fields: { email: { required: true }, name: {} } };
+    const a = slowFile('Contact,Name\nold@x.org,Old\n', 'a.csv');
+    let first!: Promise<unknown>;
+    act(() => {
+      first = api.current!.importFile(a.file, { schema }).catch((e) => e);
+    });
+    await act(async () => {
+      await api.current!.importFile('Mail,Name\nada@x.org,Ada\n', { schema });
+    });
+    expect(api.current!.file).toBeNull();
+    await act(async () => {
+      a.release();
+      expect(await first).toMatchObject({ name: 'AbortError' });
+    });
+    expect(status()).toBe('mapping');
+    let again!: ImportResult;
+    await act(async () => {
+      again = await api.current!.applyMapping({ email: 'Mail' });
+    });
+    expect(again.data).toEqual([Object.assign(Object.create(null), { email: 'ada@x.org', name: 'Ada' })]);
+    expect(again.meta.fileName).toBeUndefined();
+    expect(api.current!.file).toBeNull();
+  });
+
+  it('reset while a file is read: the late bytes are not kept, applyMapping rejects as with nothing imported (RDI-24)', async () => {
+    const { api, status } = setup();
+    const schema = { fields: { email: { required: true }, name: {} } };
+    const a = slowFile('Contact,Name\nold@x.org,Old\n', 'a.csv');
+    let first!: Promise<unknown>;
+    act(() => {
+      first = api.current!.importFile(a.file, { schema }).catch((e) => e);
+    });
+    act(() => api.current!.reset());
+    await act(async () => {
+      a.release();
+      expect(await first).toMatchObject({ name: 'AbortError' });
+    });
+    expect(status()).toBe('idle');
+    expect(api.current!.file).toBeNull();
+    await expect(api.current!.applyMapping({ email: 'Contact' })).rejects.toThrow('applyMapping needs an import first');
+  });
+
+  it('file is kept after abort(); a Blob given a name is not a File (RDI-24)', async () => {
+    const { api, status } = setup();
+    const a = slowFile('p,q\n1,2\n', 'a.csv');
+    let first!: Promise<unknown>;
+    act(() => {
+      first = api.current!.importFile(a.file).catch((e) => e);
+    });
+    act(() => api.current!.abort());
+    await act(async () => {
+      a.release();
+      expect(await first).toMatchObject({ name: 'AbortError' });
+    });
+    expect(status()).toBe('idle');
+    expect(api.current!.file).toBe(a.file);
+    const named = Object.assign(new Blob(['a\n1'], { type: 'text/csv' }), { name: 'named.csv' });
+    await act(async () => {
+      await api.current!.importFile(named);
+    });
+    expect(status()).toBe('done');
+    expect(api.current!.file).toBeNull();
+  });
+
   it('unmount aborts the import, with no state update afterwards', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { api, unmount } = setup();

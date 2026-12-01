@@ -72,8 +72,71 @@ export function DropZone({ onRows }: { onRows: (result: ImportResult) => void })
 - The format is detected from the bytes, not the name: `.xlsx`, `.xlsm`, `.xltx`, `.xltm`, and CSV/TSV (taken as CSV when the name or MIME type says so, or with `format: 'csv'`).
 - `accept` (default `.xlsx,.xlsm,.xltx,.xltm,.csv,.tsv,.txt`) only filters the file dialog.
 - When several files are dropped, the first is imported and the result gets a `FILES_IGNORED` warning.
+- `onFile(file)` hands you the `File` it is about to read (the first file; dropped folders are skipped), before reading starts, also when that file is then refused by a limit or as unsupported. The render props have it as `file`. See [Reading the same file again](#reading-the-same-file-again).
 - Errors go to `onError`, or to `console.error` without it. Aborts are not errors.
 - `<DataImport>` takes every `importFile` option as a prop.
+
+### Reading the same file again
+
+To let the user pick another sheet, header row, delimiter or encoding, keep the file `<DataImport>` read and pass it to `importFile` or `previewFile` with the new options. `onFile` gives you exactly the file the component reads, so you don't need your own `onChange` or `onDrop`. Reading again reads the file from disk, so it can fail (for example `NotReadableError` in Chromium, when the file was moved or changed) or return new contents if the file changed since it was chosen: show the error. `applyMapping` uses the bytes it kept and is not affected. `file` is `null` unless the input is a real `File` (with `name` and `lastModified`); a `Blob` given a name is not one. If `onFile` throws, the file is not read and the error is yours (it does not go to `onError`).
+
+The example clears the old result when a new file is chosen and gives each re-read its own `AbortController`, so a quick second change can't land before the first:
+
+<!-- example: examples/read-again.tsx -->
+```tsx
+import { useRef, useState } from 'react';
+import { DataImport, importFile, type ImportResult } from 'react-data-import';
+
+const message = (e: unknown) => (e instanceof Error ? e.message : 'The file could not be read.');
+
+// The user chooses the file once; the app reads that same File again with another header row.
+export function HeaderRowPicker() {
+  const [file, setFile] = useState<File | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reading = useRef<AbortController | null>(null);
+
+  const chosen = (next: File) => {
+    reading.current?.abort(); // a re-read of the old file must not land now
+    setFile(next);
+    setResult(null); // never show the new file's name over the old result
+    setError(null);
+  };
+  const readAgain = (header: number) => {
+    if (!file) return;
+    reading.current?.abort(); // only the latest choice may land
+    const ac = new AbortController();
+    reading.current = ac;
+    setError(null);
+    // This reads the file from disk again: it can fail if the file was moved or changed.
+    importFile(file, { header, signal: ac.signal }).then(
+      (r) => !ac.signal.aborted && setResult(r),
+      (e: unknown) => !ac.signal.aborted && setError(message(e)),
+    );
+  };
+  return (
+    <>
+      <DataImport onFile={chosen} onImported={setResult} onError={(e) => setError(message(e))}>
+        Choose a spreadsheet
+      </DataImport>
+      {file && result ? (
+        <label>
+          Header row in {file.name}{' '}
+          <select value={result.meta.header.rows[0] ?? 0} onChange={(e) => readAgain(Number(e.currentTarget.value))}>
+            {[0, 1, 2, 3].map((row) => (
+              <option key={row} value={row}>
+                {row + 1}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <p>{result?.columns.map((c) => c.title).join(', ')}</p>
+      {error ? <p role="alert">{error}</p> : null}
+    </>
+  );
+}
+```
 
 ## `importFile`
 
@@ -137,7 +200,7 @@ Options you'll reach for most:
 
 ### `useDataImport`
 
-The state of one import: `status` (`'idle' | 'reading' | 'mapping' | 'done' | 'error'`), `progress`, `result` and `error`. A new import aborts the one in flight, and unmounting aborts too. The options you pass to the hook are defaults for every call.
+The state of one import: `status` (`'idle' | 'reading' | 'mapping' | 'done' | 'error'`), `progress`, `result`, `error` and `file` (the `File` of the last `importFile` call, until `reset()`; `null` for bytes or text). A new import aborts the one in flight, and unmounting aborts too. The options you pass to the hook are defaults for every call.
 
 <!-- example: examples/use-data-import.tsx -->
 ```tsx
