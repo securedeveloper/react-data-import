@@ -94,9 +94,11 @@ export interface ImportOptions<Row> {
   /** 'infer' (default), 'none' (as read), or per-column types by key or title. §5.2 */
   types?: 'infer' | 'none' | Record<string, ColumnType>;
   /** Parsing text as numbers and dates (CSV, and text cells in xlsx). §5.3 */
-  locale?: { decimal?: '.' | ','; group?: ',' | '.' | ' ' | "'" | ''; dateOrder?: 'auto' | 'YMD' | 'DMY' | 'MDY' };
+  locale?: { decimal?: '.' | ','; group?: ',' | '.' | ' ' | "'" | ''; dateOrder?: 'auto' | 'YMD' | 'DMY' | 'MDY'; twoDigitYearPivot?: number }; // twoDigitYearPivot: since 1.1, needs javascript-excel 2.3
   /** CSV only: a delimiter, or 'auto' (default). */
   delimiter?: string | 'auto';
+  /** CSV only: the delimiters 'auto' chooses from, in order of preference. Since 1.1 (javascript-excel 2.1). */
+  delimiterCandidates?: readonly string[];
   /** CSV only, when there is no BOM: any TextDecoder label. Default 'utf-8'. */
   encoding?: string;
   /** Drop a trailing SUBTOTAL totals row, as react-data-export writes it. Default 'auto'. */
@@ -122,6 +124,8 @@ export interface ImportOptions<Row> {
   maxRows?: number;
   /** javascript-excel read limits, passed through. */
   limits?: Partial<ReadLimits>;
+  /** Issues kept in `issues`; the rest are counted in `meta.droppedIssues`. Since 1.1, needs javascript-excel 2.3. */
+  maxIssues?: number;
   /** Run steps 1–7 in a worker (§9.3). */
   worker?: WorkerClient;
   signal?: AbortSignal;
@@ -151,7 +155,7 @@ export interface ImportedColumn {
   key: string;                // unique; from the header text (deduplicated with _2, _3), or the field name
   title: string;              // the header text as in the file ('' if none)
   letter: string;             // source column, 'C'
-  type: ColumnType;           // 'string' | 'number' | 'boolean' | 'date' | 'datetime' | 'mixed' | 'empty'
+  type: ColumnType;           // 'string' | 'number' | 'boolean' | 'date' | 'datetime' | 'day' | 'mixed' | 'empty'
   field?: string;             // the schema field it was mapped to
 }
 
@@ -168,6 +172,7 @@ export interface ImportMeta {
   totalsRowSkipped: boolean;
   mapping?: ColumnMapping;    // the mapping that was applied
   unmappedColumns?: string[]; // file columns no field took
+  droppedIssues?: { total: number; byCode: Partial<Record<string, number>> }; // only when maxIssues dropped issues (since 1.1)
 }
 
 export interface ImportIssue {
@@ -237,6 +242,7 @@ The heuristic is deliberately simple and deterministic, with no scoring weights 
 - **xlsx cells already have types.** Numbers, booleans, and dates (numbers with a date format, JSE §3.4.1) come typed from the reader. A column whose non-empty values are all one type gets that type. `date` and `datetime` are told apart by whether any value has a time part. A mix is `'mixed'`, and its values stay as read.
 - **Text that looks like numbers or dates** (always the case in CSV, and common in xlsx made by other tools) is converted only when **every** non-empty value in the column converts, under the rules of [§5.3](#53-locale-numbers-and-dates) ([Q4](#12-decisions)). Otherwise the column keeps its text, and each failing value is reported as a `TYPE` issue (severity `warning`) only if the caller asked for that type explicitly. With all-or-nothing there is no threshold to tune, and a code column such as `007`, `012` stays text.
 - **Explicit types**, `types: { amount: 'number', joined: 'date' }` (by key or title), force the conversion. Values that don't convert become `null` with a `TYPE` issue (severity `error`).
+- **`'day'`** (since 1.1, needs javascript-excel 2.3) forces a calendar day: a date with a time keeps only its day, at 00:00 in `dateZone`. `types: { when: 'day' }` and `schema.fields.when.type: 'day'` both work. With an older engine `'day'` silently keeps the time of day, which is why 1.1 requires javascript-excel `^2.3.0`.
 - `'none'` returns values as read: xlsx typed, CSV all strings.
 - Leading/trailing whitespace is trimmed before conversion, never from strings that stay strings.
 
@@ -246,6 +252,7 @@ javascript-excel's CSV inference accepts only plain decimals and ISO 8601 dates,
 
 - `decimal` and `group` say how numbers are written. Defaults are `'.'` and `''`: plain numbers only, as the engine does today. With `{ decimal: ',', group: '.' }`, `1.234,56` is 1234.56, and a value that doesn't fit the pattern (for example `1,2,3`) does not convert.
 - `dateOrder` says how numeric dates are written: `'YMD'`, `'DMY'`, `'MDY'`, or `'auto'` (default). `'auto'` decides per column, and only when the data proves it: a first part above 12 means DMY, a second part above 12 means MDY. A column with no proof (every value has both parts ≤ 12), or with proof both ways, stays text with a `meta`-level warning `DATE_ORDER_AMBIGUOUS` asking for `dateOrder`.
+- `twoDigitYearPivot` (since 1.1, needs javascript-excel 2.3) turns on two-digit years under `'DMY'` and `'MDY'`: `31.10.26` is read as a date only when a pivot is set, for example `twoDigitYearPivot: 30`, and the engine's rule decides the century. Without it two-digit years stay text, as before.
 - There is no guessing from the browser's locale ([Q5](#12-decisions)). A file's locale is the author's, not the reader's.
 
 These parsers are framework-free and belong in javascript-excel ([§10](#10-what-belongs-in-javascript-excel)).
@@ -448,7 +455,9 @@ export function useColumnMapping(result: ImportResult<unknown> | null, schema: I
 
 - **`maxFileBytes`** is checked against `File.size` (`byteLength` for bytes, the length in characters for CSV text) before any byte is read, and rejects with `LIMIT_EXCEEDED`, `details.limit: 'maxFileBytes'`. Its default is javascript-excel's `maxInputBytes`, 256 MiB, which is measured (JSE §5.2) but is a server-sized ceiling. The docs will tell apps to set a limit that fits their use; no browser-specific default is invented here ([Q10](#12-decisions)).
 - **`maxRows`** caps data rows: CSV through `readCsv`'s `maxRows`, xlsx through the reader's `maxCells` and a row check. Exceeding it rejects with `LIMIT_EXCEEDED` (`details.limit: 'maxRows'`), except in preview, where it truncates.
-- **`limits`** passes javascript-excel's read limits through unchanged, and they stay on by default (zip bombs, cells, shared strings, XML depth; JSE §8).
+- **`limits`** passes javascript-excel's read limits through unchanged, and they stay on by default (zip bombs, cells, shared strings, XML depth; JSE §8). `limits.maxCellTextLength` (since 1.1, needs javascript-excel 2.3) caps the text length of one cell or CSV field; a longer one rejects with `LIMIT_EXCEEDED`, `details.limit: 'maxCellTextLength'`.
+- **`maxIssues`** (since 1.1, needs javascript-excel 2.3) keeps at most that many entries in `issues` (default 100,000, `Infinity` for no cap). The rest are counted in `meta.droppedIssues` (`{ total, byCode }`, present only when something was dropped); the first issue of each code is always kept, so every kind of problem is still listed once.
+- **`delimiterCandidates`** (since 1.1, javascript-excel 2.1) lists the delimiters CSV `'auto'` chooses from, for files that use something other than `, ; TAB |`.
 
 ### 9.2 Preview
 

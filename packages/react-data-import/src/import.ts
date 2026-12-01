@@ -89,6 +89,8 @@ export interface ImportOptions<Row = Record<string, unknown>> {
   types?: 'infer' | 'none' | Record<string, ColumnType> | undefined;
   locale?: ImportLocale | undefined;
   delimiter?: string | undefined;
+  /** CSV: the delimiters `'auto'` chooses from, in order of preference (javascript-excel 2.1). */
+  delimiterCandidates?: readonly string[] | undefined;
   encoding?: string | undefined;
   skipTotals?: 'auto' | boolean | undefined;
   errorCells?: 'null' | 'keep' | undefined;
@@ -105,6 +107,8 @@ export interface ImportOptions<Row = Record<string, unknown>> {
   /** Data rows; more rejects with LIMIT_EXCEEDED. */
   maxRows?: number | undefined;
   limits?: Partial<ReadLimits> | undefined;
+  /** Issues kept in `issues`; the rest are counted in `meta.droppedIssues` (javascript-excel 2.3). An integer of at least 1, or `Infinity`. Default 100,000. */
+  maxIssues?: number | undefined;
   /** Runs steps 1–7 in a worker (javascript-excel/worker) for inputs of `workerThreshold` bytes or more. */
   worker?: WorkerClient | undefined;
   /** Default 1 MiB (docs/api.md §12 Q9; to be measured). */
@@ -136,7 +140,7 @@ const ENGINE_SHARE = 0.9; // progress share of steps 1–7 when there is validat
 
 const ENGINE_KEYS = [
   'format', 'fileName', 'mimeType', 'sheet', 'header', 'range', 'types', 'locale', 'delimiter', 'encoding',
-  'skipTotals', 'errorCells', 'dates', 'dateZone', 'mapping', 'maxRows', 'limits',
+  'skipTotals', 'errorCells', 'dates', 'dateZone', 'mapping', 'maxRows', 'limits', 'maxIssues', 'delimiterCandidates',
 ] as const;
 
 function abortError(signal: AbortSignal): unknown {

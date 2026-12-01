@@ -112,6 +112,8 @@ export const typed: Promise<number[]> = importFile(new Blob(['x']), { schema, va
 export const fn: Promise<ImportResult<{ a: string }>> = importFile<{ a: string }>('a', { validate: (row, { rowNumber }) => (row.a ? undefined : \`row \${rowNumber}\`) });
 export const preview = previewFile(new Uint8Array(), { rows: 5, locale: { decimal: ',', group: '.' } });
 export const options: ImportOptions = { maxFileBytes: 1_000_000, header: { rows: 2, join: ' / ' }, types: { amount: 'number' } };
+export const engine23: ImportOptions = { types: { when: 'day' }, locale: { dateOrder: 'DMY', twoDigitYearPivot: 30 }, limits: { maxCellTextLength: 10_000 }, maxIssues: 100, delimiterCandidates: [';', ':'], schema: { fields: { when: { type: 'day' } } } };
+export const dropped: Promise<number | undefined> = importFile('a', engine23).then((r) => r.meta.droppedIssues?.total);
 export const known: boolean = isExcelError(new Error('x'));
 export const std: StandardSchemaLike<{ n: number }> = { '~standard': { version: 1, vendor: 'x', validate: () => ({ value: { n: 1 } }) } };
 
