@@ -1,5 +1,20 @@
 # react-data-import
 
+## 1.1.0
+
+### Minor Changes
+
+- 8c48a8d: Requires javascript-excel `^2.3.0` (was `^2.0.0`) and passes on what it adds, so an app can no longer resolve an older engine that silently ignores these:
+  
+  - A forced column type `'day'` (a calendar day: a date with a time keeps only its day), in `FieldSpec.type` and the `types` option.
+  - `locale.twoDigitYearPivot`: opt-in two-digit years under `DMY` and `MDY`.
+  - `limits.maxCellTextLength`: refuses an over-long cell with `LIMIT_EXCEEDED` (`details.limit: 'maxCellTextLength'`).
+  - `maxIssues`, a new import option that caps `issues`; the dropped ones are counted in `meta.droppedIssues`.
+  - `delimiterCandidates`, a new import option for the delimiters CSV `'auto'` chooses from (the engine has had it since 2.1, but it could not be set through react-data-import).
+- 4f5d39c: `<DataImport>` hands the app the `File` it reads: a new `onFile(file)` prop, called before reading starts (the first file, dropped folders skipped, also for a file then refused by a limit or as unsupported), and `file` in the render props. `useDataImport` returns `file`, the `File` of the last `importFile` call, until `reset()`. Use it to read the same file again with other options.
+  
+  Fix: `useDataImport` no longer keeps the bytes of an import that was overtaken while its file was still being read (by a newer `importFile`, `abort()`, `reset()` or unmount). Before, those late bytes replaced the newer input, so `applyMapping` re-imported the old file, or worked after `reset()` instead of rejecting. The overtaken call rejects with an `AbortError`, as before.
+
 ## 1.0.0
 
 The first stable release. react-data-import imports a user's `.xlsx` or `.csv` file into a React app as `{ columns, data }`: header detection, type inference with explicit locales, column mapping to your fields, and validation with a function or any Standard Schema (Zod, Valibot, ArkType), with issues reported by spreadsheet row and cell. `importFile` and `previewFile` work without React; `useDataImport`, `useColumnMapping` and the unstyled `<DataImport>` drop zone add the UI state. React 17, 18 and 19; the only runtime dependency is javascript-excel `^2.0.0`.
