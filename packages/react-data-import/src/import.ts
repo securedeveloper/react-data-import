@@ -107,7 +107,10 @@ export interface ImportOptions<Row = Record<string, unknown>> {
   /** Data rows; more rejects with LIMIT_EXCEEDED. */
   maxRows?: number | undefined;
   limits?: Partial<ReadLimits> | undefined;
-  /** Issues kept in `issues`; the rest are counted in `meta.droppedIssues` (javascript-excel 2.3). An integer of at least 1, or `Infinity`. Default 100,000. */
+  /**
+   * Issues kept in `issues`; the rest are counted in `meta.droppedIssues` (javascript-excel 2.3). An integer of at least 1, or `Infinity`. Default 100,000.
+   * A row with an error issue that the cap dropped is still left out of `data`, and its number is in `meta.droppedIssues.errorRows` (needs javascript-excel 2.7).
+   */
   maxIssues?: number | undefined;
   /** Runs steps 1–7 in a worker (javascript-excel/worker) for inputs of `workerThreshold` bytes or more. */
   worker?: WorkerClient | undefined;
@@ -123,6 +126,7 @@ export interface ImportResult<Row = Record<string, unknown>> {
   columns: ImportedColumn[];
   /**
    * Valid rows only: rows with an `error` issue are left out and listed in `issues`.
+   * That includes rows whose error issues `maxIssues` dropped; they are listed in `meta.droppedIssues.errorRows`.
    * With a schema, every row has every schema field; an unmapped one is null.
    */
   data: Row[];
@@ -234,6 +238,9 @@ async function validateRows<Row>(
   const issues: ImportIssue[] = [...base.issues];
   const data: Row[] = [];
   const errorRows = new Set(issues.filter((i) => i.severity === 'error' && i.row > 0).map((i) => i.row));
+  // Rows with an error that maxIssues dropped (javascript-excel 2.7): invalid like the rest, but with no issue left to report.
+  const droppedErrorRows = new Set<number>(base.meta.droppedIssues?.errorRows ?? []);
+  for (const r of droppedErrorRows) errorRows.add(r);
   const unmapped = new Set(issues.filter((i) => i.code === 'MAPPING_MISSING' && i.field !== undefined).map((i) => i.field!));
   const failedCells = new Map<number, Set<string>>();
   for (const i of issues) {
@@ -257,6 +264,16 @@ async function validateRows<Row>(
     let row: unknown = base.data[i];
     const failed = failedCells.get(rowNumber);
     const blocked = (field: string | undefined): boolean => field !== undefined && (unmapped.has(field) || failed?.has(field) === true);
+    if (droppedErrorRows.has(rowNumber)) {
+      // Already invalid, and its engine issues are gone: the checks would only add issues beyond the cap.
+      if (stop) {
+        const rowIssues = issues.filter((x) => x.row === rowNumber);
+        const why = rowIssues.length > 0 ? `${rowIssues.map((x) => x.message).join('; ')}; more issues of this row were dropped by maxIssues` : 'its issues were dropped by maxIssues (raise it to list them)';
+        throw new ValidationError('VALIDATION_FAILED', `Row ${rowNumber} is not valid: ${why}`, { details: { issues: rowIssues } });
+      }
+      if (i % 256 === 0) progress(n ? i / n : 1);
+      continue;
+    }
     const found: ImportIssue[] = [];
     for (const [field, spec] of fieldChecks) {
       if (blocked(field)) continue;
