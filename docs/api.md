@@ -172,7 +172,7 @@ export interface ImportMeta {
   totalsRowSkipped: boolean;
   mapping?: ColumnMapping;    // the mapping that was applied
   unmappedColumns?: string[]; // file columns no field took
-  droppedIssues?: { total: number; byCode: Partial<Record<string, number>> }; // only when maxIssues dropped issues (since 1.1)
+  droppedIssues?: { total: number; byCode: Partial<Record<string, number>>; errorRows?: number[] }; // only when maxIssues dropped issues (since 1.1); errorRows: rows with a dropped error, ascending (javascript-excel 2.7)
 }
 
 export interface ImportIssue {
@@ -456,7 +456,7 @@ export function useColumnMapping(result: ImportResult<unknown> | null, schema: I
 - **`maxFileBytes`** is checked against `File.size` (`byteLength` for bytes, the length in characters for CSV text) before any byte is read, and rejects with `LIMIT_EXCEEDED`, `details.limit: 'maxFileBytes'`. Its default is javascript-excel's `maxInputBytes`, 256 MiB, which is measured (JSE §5.2) but is a server-sized ceiling. The docs will tell apps to set a limit that fits their use; no browser-specific default is invented here ([Q10](#12-decisions)).
 - **`maxRows`** caps data rows: CSV through `readCsv`'s `maxRows`, xlsx through the reader's `maxCells` and a row check. Exceeding it rejects with `LIMIT_EXCEEDED` (`details.limit: 'maxRows'`), except in preview, where it truncates.
 - **`limits`** passes javascript-excel's read limits through unchanged, and they stay on by default (zip bombs, cells, shared strings, XML depth; JSE §8). `limits.maxCellTextLength` (since 1.1, needs javascript-excel 2.3) caps the text length of one cell or CSV field; a longer one rejects with `LIMIT_EXCEEDED`, `details.limit: 'maxCellTextLength'`.
-- **`maxIssues`** (since 1.1, needs javascript-excel 2.3) keeps at most that many entries in `issues` (default 100,000, `Infinity` for no cap). The rest are counted in `meta.droppedIssues` (`{ total, byCode }`, present only when something was dropped); the first issue of each code is always kept, so every kind of problem is still listed once.
+- **`maxIssues`** (since 1.1, needs javascript-excel 2.3) keeps at most that many entries in `issues` (default 100,000, `Infinity` for no cap). The rest are counted in `meta.droppedIssues` (`{ total, byCode }`, present only when something was dropped); the first issue of each code is always kept, so every kind of problem is still listed once. A row whose error issue the cap dropped is still invalid: it is left out of `data` (and `rowNumbers`) like any row with an error, and its number is in `meta.droppedIssues.errorRows` (needs javascript-excel 2.7). Field checks and the row `validate` do not run on such a row, and with `validation: 'stop'` it rejects with `VALIDATION_FAILED`, saying its issues were dropped by `maxIssues`.
 - **`delimiterCandidates`** (since 1.1, javascript-excel 2.1) lists the delimiters CSV `'auto'` chooses from, for files that use something other than `, ; TAB |`.
 
 ### 9.2 Preview
