@@ -39,6 +39,12 @@ jobs:
         if: matrix.react == 19
         run: npm ci
 
+      # Node 22 bundles npm 11.5, whose resolver crashes ("reading 'edgesOut'") on the fresh
+      # React 17/18 tree; npm 11.20 resolves it.
+      - name: Newer npm (Node 22, React 17/18)
+        if: matrix.react != 19 && matrix.node == 22
+        run: npm install -g npm@11.20.0
+
       # React 17/18: rewrite the dev ranges and resolve a fresh tree (see the script).
       - name: Install (React ${{ matrix.react }})
         if: matrix.react != 19
