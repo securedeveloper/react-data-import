@@ -140,6 +140,16 @@ export interface ImportResult<Row = Record<string, unknown>> {
 /** Default size from which the worker is used (docs/api.md §9.3). */
 export const DEFAULT_WORKER_THRESHOLD: number = 1024 * 1024;
 const DEFAULT_MAX_FILE_BYTES = 256 * 1024 * 1024; // javascript-excel's DEFAULT_READ_LIMITS.maxInputBytes
+
+/**
+ * The effective maxFileBytes: the option or the default. Internal (not in
+ * index.ts): useDataImport checks it before reading a File's bytes too.
+ */
+export function resolveMaxFileBytes(options: { maxFileBytes?: number | undefined }): number {
+  const max = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  if (!(Number.isInteger(max) && max > 0)) throw new TypeError(`maxFileBytes must be a positive integer, got ${String(options.maxFileBytes)}`);
+  return max;
+}
 const ENGINE_SHARE = 0.9; // progress share of steps 1–7 when there is validation
 
 const ENGINE_KEYS = [
@@ -316,8 +326,7 @@ async function validateRows<Row>(
 async function runEngine(input: ImportInput, options: ImportOptions<unknown>, extra: Partial<ImportDatasetOptions>, scale: number): Promise<ImportDatasetResult> {
   const { signal } = options;
   throwIfAborted(signal);
-  const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
-  if (!(Number.isInteger(maxFileBytes) && maxFileBytes > 0)) throw new TypeError(`maxFileBytes must be a positive integer, got ${String(options.maxFileBytes)}`);
+  const maxFileBytes = resolveMaxFileBytes(options);
   const size = sizeOf(input);
   if (size > maxFileBytes) {
     // Same error class and code as javascript-excel's read limits.

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { DataImport, DEFAULT_ACCEPT, type ImportResult } from '../src/index';
+import { sizedFile } from './sized-file';
 
 const csv = (name = 'people.csv', text = 'Name,Age\nAda,36\n') => new File([text], name, { type: 'text/csv' });
 const dropEvent = (files: File[]) => ({ dataTransfer: { files, items: files.map((f) => ({ kind: 'file', getAsFile: () => f })), types: ['Files'] } });
@@ -123,6 +124,20 @@ describe('<DataImport>', () => {
     fireEvent.change(screen.getByLabelText('Import a spreadsheet'), { target: { files: [csv('big.csv', 'x'.repeat(50))] } });
     await act(async () => undefined);
     log.mockRestore();
+  });
+
+  it('default options: a file over the 256 MiB default goes to onError with LIMIT_EXCEEDED, unread (RDI-32)', async () => {
+    const onError = vi.fn();
+    const onImported = vi.fn();
+    const onFile = vi.fn();
+    render(<DataImport onFile={onFile} onError={onError} onImported={onImported} />);
+    const { file: big, readCount } = sizedFile(3 * 1024 ** 3);
+    fireEvent.change(screen.getByLabelText('Import a spreadsheet'), { target: { files: [big] } });
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(onFile).toHaveBeenCalledWith(big);
+    expect(onError.mock.calls[0]![0]).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', value: 3 * 1024 ** 3, max: 256 * 1024 * 1024 } });
+    expect(onImported).not.toHaveBeenCalled();
+    expect(readCount()).toBe(0);
   });
 
   it('passes import options through (maxFileBytes, locale), read from the latest props', async () => {
