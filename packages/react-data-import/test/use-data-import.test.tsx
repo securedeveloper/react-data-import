@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode, useEffect } from 'react';
 import { useDataImport, type ImportResult, type StandardSchemaLike, type UseDataImport } from '../src/index';
+import { sizedFile } from './sized-file';
 
 function Probe({ api }: { api: { current: UseDataImport<Record<string, unknown>> | null } }) {
   const hook = useDataImport();
@@ -13,6 +14,10 @@ const setup = () => {
   const utils = render(<Probe api={api} />);
   return { api, ...utils, status: () => screen.getByTestId('status').textContent };
 };
+
+
+const MiB = 1024 * 1024;
+const DEFAULT_MAX_FILE_BYTES = 256 * MiB;
 
 describe('useDataImport', () => {
   it('idle -> reading -> done, with the result in state', async () => {
@@ -279,5 +284,86 @@ describe('useDataImport', () => {
       r = await seen[seen.length - 1]!.importFile('a,b\n1,2', { delimiter: ';' });
     });
     expect(r.meta.delimiter).toBe(';');
+  });
+  describe('maxFileBytes is checked before the file is read (RDI-32)', () => {
+    it('default options: a 3 GiB file is refused with LIMIT_EXCEEDED and none of its bytes are read', async () => {
+      const { api, status } = setup();
+      const { file, readCount } = sizedFile(3 * 1024 ** 3);
+      let err: unknown;
+      await act(async () => {
+        await api.current!.importFile(file).catch((e) => (err = e));
+      });
+      expect(err).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', value: 3 * 1024 ** 3, max: DEFAULT_MAX_FILE_BYTES } });
+      expect(readCount()).toBe(0);
+      expect(status()).toBe('error');
+      expect(api.current!.error).toBe(err);
+      expect(api.current!.file).toBe(file);
+    });
+
+    it('default options: one byte over the default is refused unread; a file exactly at it is read and imported', async () => {
+      const { api, status } = setup();
+      const over = sizedFile(DEFAULT_MAX_FILE_BYTES + 1);
+      let err: unknown;
+      await act(async () => {
+        await api.current!.importFile(over.file).catch((e) => (err = e));
+      });
+      expect(err).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', max: DEFAULT_MAX_FILE_BYTES } });
+      expect(over.readCount()).toBe(0);
+
+      const at = sizedFile(DEFAULT_MAX_FILE_BYTES);
+      let result!: ImportResult;
+      await act(async () => {
+        result = await api.current!.importFile(at.file);
+      });
+      expect(status()).toBe('done');
+      expect(result.data).toHaveLength(1);
+      expect(result.meta.fileName).toBe('big.csv');
+    });
+
+    it('an explicit lower maxFileBytes: over it is refused unread, exactly at it is imported', async () => {
+      const { api, status } = setup();
+      const over = sizedFile(1001);
+      let err: unknown;
+      await act(async () => {
+        await api.current!.importFile(over.file, { maxFileBytes: 1000 }).catch((e) => (err = e));
+      });
+      expect(err).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', value: 1001, max: 1000 } });
+      expect(over.readCount()).toBe(0);
+      expect(status()).toBe('error');
+
+      const at = sizedFile(1000);
+      await act(async () => {
+        await api.current!.importFile(at.file, { maxFileBytes: 1000 });
+      });
+      expect(status()).toBe('done');
+    });
+
+    it('a maxFileBytes from the hook defaults applies before reading too', async () => {
+      const api: { current: UseDataImport<Record<string, unknown>> | null } = { current: null };
+      function WithDefaults() {
+        api.current = useDataImport({ maxFileBytes: 10 });
+        return null;
+      }
+      render(<WithDefaults />);
+      const { file, readCount } = sizedFile(11);
+      let err: unknown;
+      await act(async () => {
+        await api.current!.importFile(file).catch((e) => (err = e));
+      });
+      expect(err).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', max: 10 } });
+      expect(readCount()).toBe(0);
+    });
+
+    it('an invalid maxFileBytes rejects with the same TypeError as importFile, before reading', async () => {
+      const { api } = setup();
+      const { file, readCount } = sizedFile(10);
+      let err: unknown;
+      await act(async () => {
+        await api.current!.importFile(file, { maxFileBytes: 0 }).catch((e) => (err = e));
+      });
+      expect(err).toBeInstanceOf(TypeError);
+      expect((err as Error).message).toBe('maxFileBytes must be a positive integer, got 0');
+      expect(readCount()).toBe(0);
+    });
   });
 });

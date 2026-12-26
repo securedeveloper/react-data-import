@@ -3,6 +3,7 @@ import { importDataset } from 'javascript-excel/import';
 import type { WorkerClient } from 'javascript-excel/worker';
 import { z } from 'zod';
 import { importFile, previewFile, type ImportProgress, type StandardSchemaLike } from '../src/index';
+import { sizedFile } from './sized-file';
 
 const people = [
   { name: 'Ada', email: 'ada@x.org', joined: new Date(2024, 0, 15), age: 36 },
@@ -57,6 +58,14 @@ describe('importFile', () => {
     expect(err).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', value: 100, max: 10 } });
     expect(read).not.toHaveBeenCalled();
     await expect(importFile('a', { maxFileBytes: 0 })).rejects.toThrow(TypeError);
+  });
+
+  it('maxFileBytes defaults to 256 MiB, checked before the file is read (RDI-32)', async () => {
+    const big = sizedFile(3 * 1024 ** 3);
+    const err = await importFile(big.file).catch((e) => e);
+    expect(err).toMatchObject({ code: 'LIMIT_EXCEEDED', details: { limit: 'maxFileBytes', value: 3 * 1024 ** 3, max: 256 * 1024 * 1024 } });
+    expect(big.readCount()).toBe(0);
+    expect((await importFile(sizedFile(256 * 1024 * 1024).file)).data).toHaveLength(1);
   });
 
   it('passes javascript-excel errors through unchanged', async () => {
