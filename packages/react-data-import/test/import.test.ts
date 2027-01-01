@@ -3,6 +3,7 @@ import { importDataset } from 'javascript-excel/import';
 import type { WorkerClient } from 'javascript-excel/worker';
 import { z } from 'zod';
 import { importFile, previewFile, type ImportProgress, type StandardSchemaLike } from '../src/index';
+import { eventLoop } from '../src/import';
 import { sizedFile } from './sized-file';
 
 const people = [
@@ -352,5 +353,102 @@ describe("validation: 'stop' with a required field without a column (RDI-34)", (
     // An error without a field (a row-level check) stops too.
     const err3 = await importFile('Mail,Name\nada@x.org,Ada\n', { schema, validate: () => [{ field: 'email', message: 'needs an e-mail' }, { message: 'row check' }], validation: 'stop' }).catch((e) => e);
     expect(err3).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Row 2 is not valid: row check' });
+  });
+});
+
+describe('validation yields (RDI-26)', () => {
+  // The validator burns real time only so that one row takes longer than the 16 ms slice.
+  // The tests count calls and timer callbacks; nothing asserts a duration.
+  const burn = (ms = 20) => {
+    const t = performance.now();
+    while (performance.now() - t < ms);
+  };
+  const csv = (rows: number) => `a,b\n${Array.from({ length: rows }, (_, i) => `${i},x${i}`).join('\n')}\n`;
+
+  it('a timer-driven abort stops a synchronous validate after the current row', async () => {
+    const ac = new AbortController();
+    let calls = 0;
+    const validate = () => {
+      if (calls++ === 0) setTimeout(() => ac.abort(), 0);
+      burn();
+      return undefined;
+    };
+    const err = await importFile(csv(50), { validate, signal: ac.signal }).catch((e) => e);
+    expect(err).toBe(ac.signal.reason);
+    expect(calls).toBeLessThanOrEqual(3);
+  });
+
+  it('the event loop runs during a long validate', async () => {
+    let ticks = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const validate = () => {
+      timer ??= setInterval(() => ticks++, 0);
+      burn();
+      return undefined;
+    };
+    const r = await importFile(csv(30), { validate });
+    const seen = ticks;
+    clearInterval(timer);
+    expect(seen).toBeGreaterThanOrEqual(10);
+    expect(r).toEqual(await importFile(csv(30), { validate: () => undefined }));
+  });
+
+  it('the same with field checks only, and with a synchronous Standard Schema', async () => {
+    const ac = new AbortController();
+    let calls = 0;
+    const check = () => {
+      if (calls++ === 0) setTimeout(() => ac.abort(), 0);
+      burn();
+      return undefined;
+    };
+    const err = await importFile(csv(50), { schema: { fields: { a: { validate: check }, b: {} } }, signal: ac.signal }).catch((e) => e);
+    expect(err).toBe(ac.signal.reason);
+    expect(calls).toBeLessThanOrEqual(3);
+
+    const ac2 = new AbortController();
+    let calls2 = 0;
+    const standard: StandardSchemaLike<Record<string, unknown>> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: (v) => {
+          if (calls2++ === 0) setTimeout(() => ac2.abort(), 0);
+          burn();
+          return { value: v as Record<string, unknown> };
+        },
+      },
+    };
+    const err2 = await importFile(csv(50), { validate: standard, signal: ac2.signal }).catch((e) => e);
+    expect(err2).toBe(ac2.signal.reason);
+    expect(calls2).toBeLessThanOrEqual(3);
+  });
+
+  it('a fast validation never yields', async () => {
+    const spy = vi.spyOn(eventLoop, 'yield');
+    try {
+      const r = await importFile(csv(1000), { validate: () => undefined });
+      expect(r.data).toHaveLength(1000);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('uses scheduler.yield where it exists', async () => {
+    const g = globalThis as { scheduler?: unknown };
+    const had = 'scheduler' in g;
+    const before = g.scheduler;
+    let yields = 0;
+    g.scheduler = { yield: () => (yields++, new Promise<void>((r) => setTimeout(r, 0))) };
+    try {
+      let calls = 0;
+      const r = await importFile(csv(3), { validate: () => (calls++, burn(), undefined) });
+      expect(r.data).toHaveLength(3);
+      expect(calls).toBe(3);
+      expect(yields).toBeGreaterThanOrEqual(2);
+    } finally {
+      if (had) g.scheduler = before;
+      else delete g.scheduler;
+    }
   });
 });

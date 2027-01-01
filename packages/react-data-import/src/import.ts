@@ -165,6 +165,34 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw abortError(signal);
 }
 
+// Validation gives the event loop a turn when a slice of this many ms has passed (one frame at 60 Hz),
+// so the page stays responsive and an abort takes effect after the row being checked.
+const YIELD_SLICE_MS = 16;
+// Rows that run no app code only copy references: the clock is read every this many of them.
+const CLOCK_EVERY_ROWS = 1024;
+
+/** Gives the event loop a turn: scheduler.yield() where it exists, else a message on a new MessageChannel, else a timer. */
+function yieldToEventLoop(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  if (typeof MessageChannel === 'function') {
+    // A new channel each time: Node delivers a message posted while a port's messages are being handled in the
+    // same turn, so a reused port would not let timers run. Closing it lets a Node process exit.
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Internal (not in index.ts); an object so tests can watch the calls. */
+export const eventLoop: { yield: () => Promise<void> } = { yield: yieldToEventLoop };
+
 function isBlob(x: unknown): x is Blob {
   return typeof x === 'object' && x !== null && typeof (x as Blob).arrayBuffer === 'function' && typeof (x as Blob).size === 'number';
 }
@@ -268,8 +296,14 @@ async function validateRows<Row>(
   const stop = options.validation === 'stop';
   const rowNumbers: number[] = [];
   const n = base.data.length;
+  const runsAppCode = fieldChecks.length > 0 || validator !== undefined;
+  let sliceStart = performance.now();
   for (let i = 0; i < n; i++) {
-    if (i % 256 === 0) throwIfAborted(signal);
+    if (i > 0 && (runsAppCode || i % CLOCK_EVERY_ROWS === 0) && performance.now() - sliceStart >= YIELD_SLICE_MS) {
+      await eventLoop.yield();
+      sliceStart = performance.now();
+    }
+    throwIfAborted(signal);
     const rowNumber = base.rowNumbers[i]!;
     let row: unknown = base.data[i];
     const failed = failedCells.get(rowNumber);
