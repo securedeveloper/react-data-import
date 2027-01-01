@@ -311,10 +311,10 @@ async function validateRows<Row>(
     issues.push(...found.filter((f) => !blocked(f.field)).map((f) => locate(f, columns)));
     // Blocked fields' issues are dropped, but the row still fails: its engine error, or the validator, says so.
     const invalid = errorRows.has(rowNumber) || found.some((f) => f.severity === 'error');
-    if (invalid && stop) {
-      let rowIssues = issues.filter((x) => x.row === rowNumber);
-      // Only blocked fields failed: the file-level MAPPING_MISSING issues explain it.
-      if (rowIssues.length === 0) rowIssues = issues.filter((x) => x.code === 'MAPPING_MISSING');
+    // 'stop' rejects at a row with an engine error or an error on a field that has a column (or no field).
+    // A row failing only on fields without a column doesn't: MAPPING_MISSING reports it, and mapping can fix it.
+    if (stop && (errorRows.has(rowNumber) || found.some((f) => f.severity === 'error' && (f.field === undefined || !unmapped.has(f.field))))) {
+      const rowIssues = issues.filter((x) => x.row === rowNumber);
       throw new ValidationError('VALIDATION_FAILED', `Row ${rowNumber} is not valid: ${rowIssues.map((x) => x.message).join('; ')}`, { details: { issues: rowIssues } });
     }
     if (!invalid) {

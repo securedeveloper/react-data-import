@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode, useEffect } from 'react';
 import { useDataImport, type ImportResult, type StandardSchemaLike, type UseDataImport } from '../src/index';
+import { z } from 'zod';
 import { sizedFile } from './sized-file';
 
 function Probe({ api }: { api: { current: UseDataImport<Record<string, unknown>> | null } }) {
@@ -83,6 +84,24 @@ describe('useDataImport', () => {
     expect(status()).toBe('done');
     expect(api.current!.result!.issues).toEqual([]);
     expect(api.current!.result!.data).toHaveLength(2);
+  });
+
+  it("validation 'stop' with an unmapped required field reaches 'mapping' (RDI-34)", async () => {
+    const { api, status } = setup();
+    const schema = { fields: { email: { required: true }, name: {} } };
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await api.current!.importFile('Mail,Name\nada@x.org,Ada\n', { schema, validate: z.object({ email: z.string(), name: z.string() }), validation: 'stop' }).catch((e) => e);
+    });
+    expect(status()).toBe('mapping');
+    expect(api.current!.error).toBeUndefined();
+    expect(api.current!.result).toBe(outcome);
+    expect(api.current!.result!.issues.map((i) => i.code)).toEqual(['MAPPING_MISSING']);
+    await act(async () => {
+      await api.current!.applyMapping({ email: 'Mail' });
+    });
+    expect(status()).toBe('done');
+    expect(api.current!.result!.data).toEqual([{ email: 'ada@x.org', name: 'Ada' }]);
   });
 
   it('applyMapping before any import rejects with a TypeError', async () => {
