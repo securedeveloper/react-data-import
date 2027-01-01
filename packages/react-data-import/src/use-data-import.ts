@@ -2,7 +2,7 @@
 // unmount handling, and the 'mapping' step. Only hooks that exist in React 17.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ColumnMapping } from 'javascript-excel/import';
-import { importFile as importFileFn, resolveMaxFileBytes, type ImportInput, type ImportOptions, type ImportProgress, type ImportResult } from './import';
+import { importFile as importFileFn, readBytes, resolveMaxFileBytes, type ImportInput, type ImportOptions, type ImportProgress, type ImportResult } from './import';
 
 export type ImportStatus = 'idle' | 'reading' | 'mapping' | 'done' | 'error';
 
@@ -92,7 +92,7 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
     const live = (): boolean => mounted.current && controller.current === ac;
     try {
       // Keep the bytes, so applyMapping doesn't read the file again.
-      const kept = typeof input === 'object' && input !== null && 'arrayBuffer' in input && typeof input.arrayBuffer === 'function' && !(input instanceof Uint8Array) ? await keepBytes(input, options) : { input, options };
+      const kept = typeof input === 'object' && input !== null && 'arrayBuffer' in input && typeof input.arrayBuffer === 'function' && !(input instanceof Uint8Array) ? await keepBytes(input, options, ac.signal) : { input, options };
       // Overtaken while the file was read (a newer import, abort, reset or
       // unmount): keep nothing, so applyMapping can't pick up these bytes.
       if (controller.current !== ac || ac.signal.aborted) throw ac.signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
@@ -144,12 +144,13 @@ export function useDataImport<Row = Record<string, unknown>>(defaults?: ImportOp
 }
 
 /** A File/Blob's bytes plus its name and type as options, so a later re-import reads nothing. */
-async function keepBytes<Row>(blob: Blob, options: ImportOptions<Row>): Promise<{ input: ImportInput; options: ImportOptions<Row> }> {
+async function keepBytes<Row>(blob: Blob, options: ImportOptions<Row>, signal: AbortSignal): Promise<{ input: ImportInput; options: ImportOptions<Row> }> {
   const named = blob as Blob & { name?: unknown };
   // Over maxFileBytes (the option or its default): don't read it; importFile
   // rejects it with LIMIT_EXCEEDED, also before reading.
   if (blob.size > resolveMaxFileBytes(options)) return { input: blob, options };
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  // Settles at once on abort, without waiting for the read.
+  const bytes = new Uint8Array(await readBytes(blob, signal));
   return {
     input: bytes,
     options: {

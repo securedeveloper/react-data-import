@@ -452,3 +452,60 @@ describe('validation yields (RDI-26)', () => {
     }
   });
 });
+
+describe('abort during the byte read (RDI-28)', () => {
+  const slowBlob = () => {
+    const blob = new Blob(['a,b\n1,2\n'], { type: 'text/csv' });
+    let release!: () => void;
+    vi.spyOn(blob, 'arrayBuffer').mockImplementation(() => new Promise<ArrayBuffer>((r) => (release = () => r(new TextEncoder().encode('a,b\n1,2\n').buffer))));
+    return { blob, release: () => release() };
+  };
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  for (const [name, call] of [
+    ['importFile', (b: Blob, signal: AbortSignal) => importFile(b, { signal })],
+    ['previewFile', (b: Blob, signal: AbortSignal) => previewFile(b, { signal })],
+  ] as const) {
+    it(`${name}(blob, { signal }) rejects with signal.reason while the bytes are still being read`, async () => {
+      const { blob, release } = slowBlob();
+      const ac = new AbortController();
+      const seen: { value?: unknown; settled: boolean } = { settled: false };
+      void call(blob, ac.signal).then(
+        (v) => Object.assign(seen, { value: v, settled: true }),
+        (e: unknown) => Object.assign(seen, { value: e, settled: true }),
+      );
+      await flush();
+      expect(seen.settled).toBe(false);
+      ac.abort(new Error('cancel'));
+      await flush();
+      expect(seen.settled).toBe(true);
+      expect(seen.value).toBe(ac.signal.reason);
+      release();
+    });
+
+    // Untyped callers may pass a hand-made Blob-like object; its arrayBuffer() need not return a promise.
+    const blobLike = (arrayBuffer: () => unknown) => ({ size: 8, type: 'text/csv', name: 'plain.csv', lastModified: 0, arrayBuffer }) as unknown as Blob;
+    const text = 'a,b\n1,2\n';
+
+    it(`${name}(blob-like, { signal }) whose arrayBuffer() returns the bytes directly: the same result as a Blob`, async () => {
+      const expected = await call(new File([text], 'plain.csv', { type: 'text/csv' }), new AbortController().signal);
+      const got = await call(
+        blobLike(() => new TextEncoder().encode(text).buffer),
+        new AbortController().signal,
+      );
+      expect(got).toEqual(expected);
+    });
+
+    it(`${name}(blob-like, { signal }) whose arrayBuffer() throws: rejects with that error`, async () => {
+      const err = new Error('no bytes');
+      await expect(call(blobLike(() => {
+        throw err;
+      }), new AbortController().signal)).rejects.toBe(err);
+    });
+
+    it(`${name}(blob-like, { signal }) whose arrayBuffer() returns a rejected promise: rejects with that error`, async () => {
+      const err = new Error('no bytes');
+      await expect(call(blobLike(() => Promise.reject(err)), new AbortController().signal)).rejects.toBe(err);
+    });
+  }
+});
