@@ -40,6 +40,9 @@ interface Source {
   auto: ColumnMapping;
 }
 
+/** `key` is `source` with the engine's clash suffix (`email_2`). */
+const isSuffixed = (key: string, source: string): boolean => key.length > source.length + 1 && key.startsWith(`${source}_`) && /^[0-9]+$/.test(key.slice(source.length + 1));
+
 /** The file's columns and the automatic mapping, from a raw result (previewFile, or importFile without a schema) or a mapped one. */
 function sourceOf(result: ImportResult<unknown> | null, schema: ImportSchema): Source {
   const names = Object.keys(schema.fields);
@@ -52,12 +55,19 @@ function sourceOf(result: ImportResult<unknown> | null, schema: ImportSchema): S
     // A mapped result (useDataImport's 'mapping' state): mapped columns carry
     // their field's values; unmapped columns are known by key only.
     const columns: Source['columns'] = [];
+    const unmapped = meta.unmappedColumns ?? [];
+    // Kept columns (unmapped: 'keep') follow meta.unmappedColumns in order, but one whose key clashes with a
+    // field is renamed in the result (email -> email_2). Pair them by position when every one checks out;
+    // otherwise list only those under their own key, and the rest by key below. Only source keys are offered.
+    const kept = result.columns.filter((c) => c.field === undefined);
+    const paired = kept.length === unmapped.length && kept.every((c, i) => c.key === unmapped[i] || isSuffixed(c.key, unmapped[i]!));
+    let k = 0;
     for (const c of result.columns) {
-      const key = c.field !== undefined ? meta.mapping[c.field] : c.key;
+      const key = c.field !== undefined ? meta.mapping[c.field] : paired ? unmapped[k++] : unmapped.includes(c.key) ? c.key : undefined;
       if (typeof key !== 'string') continue;
       columns.push({ key, title: c.title, letter: c.letter, sample: rows.slice(0, SAMPLE_SIZE).map((r) => r[c.key]) });
     }
-    for (const key of meta.unmappedColumns ?? []) if (!columns.some((c) => c.key === key)) columns.push({ key, title: key, letter: '', sample: [] });
+    for (const key of unmapped) if (!columns.some((c) => c.key === key)) columns.push({ key, title: key, letter: '', sample: [] });
     return { columns, auto: { ...empty(), ...meta.mapping } };
   }
   const columns = result.columns.map((c) => ({ key: c.key, title: c.title, letter: c.letter, sample: rows.slice(0, SAMPLE_SIZE).map((r) => r[c.key]) }));

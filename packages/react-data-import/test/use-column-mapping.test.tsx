@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react';
 import { StrictMode, useReducer } from 'react';
-import { importFile, previewFile, useColumnMapping, type ImportResult, type ImportSchema, type UseColumnMapping } from '../src/index';
+import { importFile, previewFile, useColumnMapping, useDataImport, type ImportResult, type ImportSchema, type UseColumnMapping, type UseDataImport } from '../src/index';
 
 const schema: ImportSchema = { fields: { email: { aliases: ['E-mail'], required: true }, name: { aliases: ['Full name'] }, phone: { required: true } } };
 const csv = 'E-mail,Full name,Telefon\nada@x.org,Ada,123\ngrace@x.org,Grace,456\n';
@@ -134,5 +134,64 @@ describe('useColumnMapping with a schema written inline (RDI-33)', () => {
     act(() => api.current!.set('email', 'Name'));
     rerender(<Inline result={preview} extra={{ name: { type: 'string', validate: () => undefined } }} api={api} />);
     expect(api.current!.mapping.email).toBe('Name');
+  });
+});
+
+describe('a kept column renamed on a clash (RDI-35)', () => {
+  const schema: ImportSchema = { fields: { email: { aliases: ['E-mail'] }, phone: { required: true } }, unmapped: 'keep' };
+  type Both = { imp: UseDataImport<Record<string, unknown>>; map: UseColumnMapping };
+  function Screen({ api }: { api: { current: Both | null } }) {
+    const imp = useDataImport();
+    const map = useColumnMapping(imp.result, schema);
+    api.current = { imp, map };
+    return null;
+  }
+  const open = async (text: string) => {
+    const api: { current: Both | null } = { current: null };
+    render(<Screen api={api} />);
+    await act(async () => {
+      await api.current!.imp.importFile(text, { schema });
+    });
+    expect(api.current!.imp.status).toBe('mapping');
+    return api;
+  };
+
+  it('is listed once, under its source key', async () => {
+    const api = await open('E-mail,email,Tel\nada@x.org,ada@home,123\ngrace@x.org,grace@home,456\n');
+    expect(api.current!.map.columns.map((c) => c.key)).toEqual(['E-mail', 'email', 'Tel']);
+    expect(api.current!.map.columns[1]).toEqual({ key: 'email', title: 'email', letter: 'B', sample: ['ada@home', 'grace@home'], takenBy: null });
+  });
+
+  it('choosing the renamed column imports', async () => {
+    const api = await open('E-mail,email,Tel\nada@x.org,ada@home,123\n');
+    // The column a user picks: column B, with the file's values.
+    const b = api.current!.map.columns.find((c) => c.letter === 'B')!;
+    expect(b.sample).toEqual(['ada@home']);
+    act(() => api.current!.map.set('phone', b.key));
+    await act(async () => {
+      await api.current!.imp.applyMapping(api.current!.map.mapping);
+    });
+    expect(api.current!.imp.status).toBe('done');
+    expect(api.current!.imp.result!.data[0]!['phone']).toBe('ada@home');
+  });
+
+  it('a source column whose own title looks like a suffix', async () => {
+    const text = 'E-mail,email,email_2,Tel\nada@x.org,ada@home,ada@work,123\n';
+    const api = await open(text);
+    expect(api.current!.map.columns.map((c) => [c.key, c.sample])).toEqual([
+      ['E-mail', ['ada@x.org']],
+      ['email', ['ada@home']],
+      ['email_2', ['ada@work']],
+      ['Tel', [123]],
+    ]);
+    for (const c of api.current!.map.columns) {
+      const r = await importFile(text, { schema, mapping: { ...api.current!.map.mapping, email: null, phone: c.key } });
+      expect(r.data[0]!['phone']).toBe(c.sample[0]);
+    }
+  });
+
+  it('the renamed key is not a column', async () => {
+    const api = await open('E-mail,email,Tel\nada@x.org,ada@home,123\n');
+    expect(() => api.current!.map.set('phone', 'email_2')).toThrow(TypeError);
   });
 });
