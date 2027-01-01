@@ -191,7 +191,7 @@ Options you'll reach for most:
 | `skipTotals` | `'auto'` | drops a trailing `SUBTOTAL` totals row, as react-data-export writes it. |
 | `maxFileBytes` | 256 MiB | checked before any byte is read. Set a limit that fits your app. |
 | `maxRows` | none | more data rows reject with `LIMIT_EXCEEDED`. |
-| `validate`, `validation` | none, `'collect'` | a row function or a Standard Schema; `'stop'` rejects at the first invalid row (rows that fail only on a field without a column do not stop it). |
+| `validate`, `validation` | none, `'collect'` | a row function or a Standard Schema; `'stop'` rejects at the first invalid row (rows that fail only on a required field without a column do not stop it). |
 | `signal`, `onProgress` | | `AbortSignal`, and `{ phase, ratio }` progress that ends at 1. |
 
 `previewFile(input, { rows: 20 })` runs the same steps on the first rows, without mapping or validation: use it for a preview, a header-row picker or a mapping screen that shows every column's values.
