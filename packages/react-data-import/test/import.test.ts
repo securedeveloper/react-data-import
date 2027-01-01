@@ -258,8 +258,10 @@ describe('one issue per cell (RDI-12)', () => {
     expect(r.issues).toEqual([{ row: 0, field: 'email', code: 'MAPPING_MISSING', message: 'No column for the required field "email".', severity: 'error' }]);
     // Which rows are valid doesn't change: the validator still rejects them.
     expect(r.data).toEqual([]);
-    const err = await importFile('Name,Qty\nWidget,5\n', { schema, validate: z.object({ email: z.string() }), validation: 'stop' }).catch((e) => e);
-    expect(err).toMatchObject({ code: 'VALIDATION_FAILED', details: { issues: [expect.objectContaining({ code: 'MAPPING_MISSING', field: 'email' })] } });
+    // With 'stop', rows that fail only on the unmapped field don't stop the import (RDI-34): MAPPING_MISSING reports it.
+    const stopped = await importFile('Name,Qty\nWidget,5\n', { schema, validate: z.object({ email: z.string() }), validation: 'stop' });
+    expect(stopped.issues).toEqual([{ row: 0, field: 'email', code: 'MAPPING_MISSING', message: 'No column for the required field "email".', severity: 'error' }]);
+    expect(stopped.data).toEqual([]);
   });
 
   describe('a field check wins over the row validator on the same field (RDI-36)', () => {
@@ -321,5 +323,34 @@ describe('one issue per cell (RDI-12)', () => {
       expect(err).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Row 3 is not valid: no @' });
       expect((err as { details: { issues: unknown[] } }).details.issues).toEqual([fieldCheckIssue]);
     });
+  });
+});
+
+describe("validation: 'stop' with a required field without a column (RDI-34)", () => {
+  const schema = { fields: { email: { required: true }, name: {} } };
+  const mappingMissing = { row: 0, field: 'email', code: 'MAPPING_MISSING', message: 'No column for the required field "email".', severity: 'error' };
+
+  it('resolves with MAPPING_MISSING when rows fail only on that field', async () => {
+    const r = await importFile('Mail,Name\nada@x.org,Ada\n', { schema, validate: z.object({ email: z.string(), name: z.string() }), validation: 'stop' });
+    expect(r.issues).toEqual([mappingMissing]);
+    expect(r.data).toEqual([]);
+    expect(r.rowNumbers).toEqual([]);
+  });
+
+  it('a row that fails for another reason still stops', async () => {
+    const Person = z.object({ email: z.string(), name: z.string().min(5, { message: 'name too short' }) });
+    const err = await importFile('Mail,Name\nada@x.org,Ada\n', { schema, validate: Person, validation: 'stop' }).catch((e) => e);
+    expect(err).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Row 2 is not valid: name too short' });
+    expect((err as { details: { issues: unknown[] } }).details.issues).toEqual([{ row: 2, field: 'name', column: 'Name', ref: 'B2', code: 'INVALID', message: 'name too short', severity: 'error' }]);
+
+    // An engine TYPE error in row 3; row 2 fails only on the unmapped field.
+    const typed = { fields: { email: { required: true }, qty: { type: 'number' as const } } };
+    const err2 = await importFile('Mail,qty\nada@x.org,1\ngrace@x.org,abc\n', { schema: typed, validate: z.object({ email: z.string() }), validation: 'stop' }).catch((e) => e);
+    expect(err2).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect((err2 as { details: { issues: unknown[] } }).details.issues).toEqual([expect.objectContaining({ row: 3, field: 'qty', code: 'TYPE' })]);
+
+    // An error without a field (a row-level check) stops too.
+    const err3 = await importFile('Mail,Name\nada@x.org,Ada\n', { schema, validate: () => [{ field: 'email', message: 'needs an e-mail' }, { message: 'row check' }], validation: 'stop' }).catch((e) => e);
+    expect(err3).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Row 2 is not valid: row check' });
   });
 });
