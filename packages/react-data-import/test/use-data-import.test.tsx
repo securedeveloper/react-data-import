@@ -362,6 +362,45 @@ describe('useDataImport', () => {
       expect(status()).toBe('idle');
       expect(api.current!.error).toBeUndefined();
     });
+
+    // Untyped callers may pass a hand-made Blob-like object; its arrayBuffer() need not return a promise.
+    const text = 'Contact,Name\nold@x.org,Old\n';
+    const blobLike = (arrayBuffer: () => unknown) => ({ size: text.length, type: 'text/csv', name: 'plain.csv', lastModified: 0, arrayBuffer }) as unknown as File;
+
+    it('a blob-like whose arrayBuffer() returns the bytes directly: the same result as a File', async () => {
+      const { api, status } = setup();
+      const options = { schema: { fields: { email: { required: true, aliases: ['Contact'] }, name: {} } } };
+      let expected!: ImportResult;
+      await act(async () => {
+        expected = await api.current!.importFile(new File([text], 'plain.csv', { type: 'text/csv' }), options);
+      });
+      let got!: ImportResult;
+      await act(async () => {
+        got = await api.current!.importFile(blobLike(() => new TextEncoder().encode(text).buffer), options);
+      });
+      expect(got).toEqual(expected);
+      expect(status()).toBe('done');
+      expect(api.current!.result).toBe(got);
+    });
+
+    for (const [how, arrayBuffer] of [
+      ['throws', (err: Error) => () => {
+        throw err;
+      }],
+      ['returns a rejected promise', (err: Error) => () => Promise.reject(err)],
+    ] as const) {
+      it(`a blob-like whose arrayBuffer() ${how}: 'error' with that error`, async () => {
+        const { api, status } = setup();
+        const err = new Error('no bytes');
+        let caught: unknown;
+        await act(async () => {
+          caught = await api.current!.importFile(blobLike(arrayBuffer(err))).catch((e: unknown) => e);
+        });
+        expect(caught).toBe(err);
+        expect(status()).toBe('error');
+        expect(api.current!.error).toBe(err);
+      });
+    }
   });
 
   it('unmount aborts the import, with no state update afterwards', async () => {

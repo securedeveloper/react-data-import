@@ -207,7 +207,8 @@ export function readBytes(blob: Blob, signal: AbortSignal | undefined): Promise<
     const settle = (): void => signal.removeEventListener('abort', onAbort);
     let read: Promise<ArrayBuffer>;
     try {
-      read = blob.arrayBuffer();
+      // Promise.resolve: a Blob-like whose arrayBuffer() returns the bytes directly is accepted, as `await` did.
+      read = Promise.resolve(blob.arrayBuffer());
     } catch (err) {
       settle();
       reject(err);
