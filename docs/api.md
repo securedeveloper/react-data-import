@@ -446,7 +446,7 @@ export function useColumnMapping(result: ImportResult<unknown> | null, schema: I
   - From a raw result (`previewFile`, or `importFile` without a schema), every column has its title, letter and sample, and the automatic mapping is javascript-excel's `mapColumns`.
   - From a mapped result (`useDataImport`'s `'mapping'` state), the result's own mapping is the starting point. Mapped columns keep their samples, but the unmapped ones are known only by key (`meta.unmappedColumns`): no letter, no sample. While a required field is unmapped, the samples come from the file's rows before validation, so they are there even when the validator rejects every row.
   - So a mapping screen that shows every column's values should start from `previewFile`, then call `importFile(file, { schema, mapping })`.
-- `set(field, column)` throws a `TypeError` for an unknown field or column. A new `result` starts again from its own automatic mapping.
+- `set(field, column)` throws a `TypeError` for an unknown field or column. A new `result` starts again from its own automatic mapping. The schema may be written inline: the user's changes are kept until the result, or the schema's field names, aliases or required flags, change.
 - Pair it with `useDataImport().applyMapping(mapping)`. A **styled** mapping UI is not in 1.0 ([Q6](#12-decisions)). The playground (RDI-9) shows one built on this hook.
 
 ## 9. Big files: limits, preview, worker, abort
