@@ -329,7 +329,7 @@ export interface StandardSchemaLike<Output> {
 - **Validator issues point at the cell.** An issue whose `field` has a column gets that `column` and its `ref` (`'B3'`), unless the validator set them.
 - **Invalid rows.** Rows with an `error` issue are **excluded** from `data` and listed in `issues` with their row number. That includes javascript-excel's own row errors (`TYPE`, `REQUIRED`). `warning` issues keep the row. `validation: 'stop'` rejects at the first error with `VALIDATION_FAILED`, with that row's issues in `details.issues`. A row whose only errors are on required fields without a column does not stop the import: the result comes back with `MAPPING_MISSING` (`useDataImport` goes to `'mapping'`), and the row is left out of `data` as with `'collect'`.
 - **Async validators** are allowed (for example a uniqueness check against a server). They run one row at a time, in order, and check `signal` between rows. The docs will recommend batching remote checks after import rather than per row.
-- Validation runs on the main thread, because functions can't cross into a worker ([§9.3](#93-worker)).
+- Validation runs on the main thread, because functions can't cross into a worker ([§9.3](#93-worker)). It gives the browser a turn about every 16 ms, so the page stays responsive and an abort takes effect after the row being checked ([§9.4](#94-abort)).
 
 ## 8. React: `useDataImport`, `<DataImport>`, `useColumnMapping`
 
@@ -479,7 +479,7 @@ Runs steps 1–6 on the first `rows` data rows (default 20) and returns `meta` w
 
 ### 9.4 Abort
 
-`signal` reaches `read`/`readCsv` and the worker, and is checked between pipeline steps and between rows during validation. An abort rejects with `signal.reason`. The hook aborts on unmount and when a new import starts.
+`signal` reaches `read`/`readCsv` and the worker, and is checked between pipeline steps and between rows during validation. Validation gives the browser a turn about every 16 ms, so the page stays responsive and an abort takes effect after the row being checked; a single validate call that runs long still blocks until it returns. An abort rejects with `signal.reason`. The hook aborts on unmount and when a new import starts.
 
 ## 10. What belongs in javascript-excel
 

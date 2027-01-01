@@ -104,6 +104,24 @@ describe('useDataImport', () => {
     expect(api.current!.result!.data).toEqual([{ email: 'ada@x.org', name: 'Ada' }]);
   });
 
+  it('abort() during validation returns to idle before the check ends (RDI-26)', async () => {
+    const { api, status } = setup();
+    let calls = 0;
+    const validate = () => {
+      if (calls++ === 0) setTimeout(() => api.current!.abort(), 0);
+      const t = performance.now();
+      while (performance.now() - t < 20);
+      return undefined;
+    };
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await api.current!.importFile(`a\n${Array.from({ length: 50 }, (_, i) => i).join('\n')}\n`, { validate }).catch((e) => e);
+    });
+    expect(outcome).toMatchObject({ name: 'AbortError' });
+    expect(status()).toBe('idle');
+    expect(calls).toBeLessThanOrEqual(3);
+  });
+
   it('applyMapping before any import rejects with a TypeError', async () => {
     const { api } = setup();
     await expect(api.current!.applyMapping({})).rejects.toThrow(TypeError);
