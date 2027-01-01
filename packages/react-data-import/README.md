@@ -200,7 +200,7 @@ Options you'll reach for most:
 
 ### `useDataImport`
 
-The state of one import: `status` (`'idle' | 'reading' | 'mapping' | 'done' | 'error'`), `progress`, `result`, `error` and `file` (the `File` of the last `importFile` call, until `reset()`; `null` for bytes or text). A new import aborts the one in flight, and unmounting aborts too. The options you pass to the hook are defaults for every call.
+The state of one import: `status` (`'idle' | 'reading' | 'mapping' | 'done' | 'error'`), `progress`, `result`, `error` and `file` (the `File` of the last `importFile` call, until `reset()`; `null` for bytes or text). A new import aborts the one in flight, and unmounting aborts too. `abort()` works while the file is still being read. The options you pass to the hook are defaults for every call.
 
 <!-- example: examples/use-data-import.tsx -->
 ```tsx

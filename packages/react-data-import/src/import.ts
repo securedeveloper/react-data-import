@@ -193,6 +193,40 @@ function yieldToEventLoop(): Promise<void> {
 /** Internal (not in index.ts); an object so tests can watch the calls. */
 export const eventLoop: { yield: () => Promise<void> } = { yield: yieldToEventLoop };
 
+/**
+ * A Blob's bytes, or the abort reason as soon as `signal` aborts. The read itself can't be cancelled: it may
+ * finish in the background, and its late bytes or error are dropped. Internal (not in index.ts); useDataImport
+ * reads with it too.
+ */
+export function readBytes(blob: Blob, signal: AbortSignal | undefined): Promise<ArrayBuffer> {
+  if (!signal) return blob.arrayBuffer();
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const onAbort = (): void => reject(abortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    const settle = (): void => signal.removeEventListener('abort', onAbort);
+    let read: Promise<ArrayBuffer>;
+    try {
+      read = blob.arrayBuffer();
+    } catch (err) {
+      settle();
+      reject(err);
+      return;
+    }
+    // Both handlers attached at once: after an abort, a late result or error settles nothing and is not unhandled.
+    read.then(
+      (bytes) => {
+        settle();
+        resolve(bytes);
+      },
+      (err: unknown) => {
+        settle();
+        reject(err);
+      },
+    );
+  });
+}
+
 function isBlob(x: unknown): x is Blob {
   return typeof x === 'object' && x !== null && typeof (x as Blob).arrayBuffer === 'function' && typeof (x as Blob).size === 'number';
 }
@@ -379,7 +413,7 @@ async function runEngine(input: ImportInput, options: ImportOptions<unknown>, ex
     const named = input as Blob & { name?: unknown };
     if (engine.fileName === undefined && typeof named.name === 'string') engine.fileName = named.name;
     if (engine.mimeType === undefined && input.type) engine.mimeType = input.type;
-    bytesOrText = new Uint8Array(await input.arrayBuffer());
+    bytesOrText = new Uint8Array(await readBytes(input, signal));
     throwIfAborted(signal);
   }
   Object.assign(engine, extra);

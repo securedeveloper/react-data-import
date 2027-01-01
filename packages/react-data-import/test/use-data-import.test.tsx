@@ -271,6 +271,99 @@ describe('useDataImport', () => {
     expect(api.current!.file).toBeNull();
   });
 
+  describe('abort during the byte read (RDI-28)', () => {
+    // A File whose read resolves or fails only when the test says so.
+    const deferredFile = (text = 'Contact,Name\nold@x.org,Old\n') => {
+      const file = new File([text], 'slow.csv', { type: 'text/csv' });
+      const bytes = new TextEncoder().encode(text).buffer;
+      let resolve!: () => void;
+      let reject!: (e: unknown) => void;
+      vi.spyOn(file, 'arrayBuffer').mockImplementation(() => new Promise<ArrayBuffer>((res, rej) => ((resolve = () => res(bytes)), (reject = rej))));
+      return { file, release: () => resolve(), fail: (e: unknown) => reject(e) };
+    };
+    const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+    const start = (api: { current: UseDataImport<Record<string, unknown>> | null }, file: File, options = {}) => {
+      const seen: { value?: unknown; settled: boolean } = { settled: false };
+      act(() => {
+        void api.current!.importFile(file, { schema: { fields: { email: { required: true }, name: {} } }, ...options }).then(
+          (v) => Object.assign(seen, { value: v, settled: true }),
+          (e: unknown) => Object.assign(seen, { value: e, settled: true }),
+        );
+      });
+      return seen;
+    };
+
+    it('abort() during the byte read settles at once', async () => {
+      const { api, status } = setup();
+      const a = deferredFile();
+      const seen = start(api, a.file);
+      expect(status()).toBe('reading');
+      await act(async () => {
+        api.current!.abort();
+        await flush();
+      });
+      // The read has not finished.
+      expect(seen.settled).toBe(true);
+      expect(seen.value).toMatchObject({ name: 'AbortError' });
+      expect(status()).toBe('idle');
+      await act(async () => {
+        a.release();
+        await flush();
+      });
+      expect(status()).toBe('idle');
+      expect(api.current!.result).toBeNull();
+      await expect(api.current!.applyMapping({ email: 'Contact' })).rejects.toThrow('applyMapping needs an import first');
+    });
+
+    it('abort(reason) during the byte read rejects with that reason', async () => {
+      const { api, status } = setup();
+      const a = deferredFile();
+      const seen = start(api, a.file);
+      const reason = new Error('stop');
+      await act(async () => {
+        api.current!.abort(reason);
+        await flush();
+      });
+      expect(seen.settled).toBe(true);
+      expect(seen.value).toBe(reason);
+      expect(status()).toBe('idle');
+      a.release();
+    });
+
+    it("the options' signal aborted during the byte read", async () => {
+      const { api, status } = setup();
+      const a = deferredFile();
+      const ac = new AbortController();
+      const seen = start(api, a.file, { signal: ac.signal });
+      await act(async () => {
+        ac.abort(new Error('from outside'));
+        await flush();
+      });
+      expect(seen.settled).toBe(true);
+      expect(seen.value).toMatchObject({ message: 'from outside' });
+      expect(status()).toBe('idle');
+      a.release();
+    });
+
+    it('a read that fails after abort: the caller sees the abort reason once, nothing unhandled', async () => {
+      const { api, status } = setup();
+      const a = deferredFile();
+      const seen = start(api, a.file);
+      await act(async () => {
+        api.current!.abort();
+        await flush();
+      });
+      expect(seen.value).toMatchObject({ name: 'AbortError' });
+      await act(async () => {
+        a.fail(new DOMException('The file could not be read', 'NotReadableError'));
+        await flush();
+      });
+      expect(seen.value).toMatchObject({ name: 'AbortError' });
+      expect(status()).toBe('idle');
+      expect(api.current!.error).toBeUndefined();
+    });
+  });
+
   it('unmount aborts the import, with no state update afterwards', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { api, unmount } = setup();

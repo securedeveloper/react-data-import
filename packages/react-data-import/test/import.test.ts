@@ -452,3 +452,35 @@ describe('validation yields (RDI-26)', () => {
     }
   });
 });
+
+describe('abort during the byte read (RDI-28)', () => {
+  const slowBlob = () => {
+    const blob = new Blob(['a,b\n1,2\n'], { type: 'text/csv' });
+    let release!: () => void;
+    vi.spyOn(blob, 'arrayBuffer').mockImplementation(() => new Promise<ArrayBuffer>((r) => (release = () => r(new TextEncoder().encode('a,b\n1,2\n').buffer))));
+    return { blob, release: () => release() };
+  };
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  for (const [name, call] of [
+    ['importFile', (b: Blob, signal: AbortSignal) => importFile(b, { signal })],
+    ['previewFile', (b: Blob, signal: AbortSignal) => previewFile(b, { signal })],
+  ] as const) {
+    it(`${name}(blob, { signal }) rejects with signal.reason while the bytes are still being read`, async () => {
+      const { blob, release } = slowBlob();
+      const ac = new AbortController();
+      const seen: { value?: unknown; settled: boolean } = { settled: false };
+      void call(blob, ac.signal).then(
+        (v) => Object.assign(seen, { value: v, settled: true }),
+        (e: unknown) => Object.assign(seen, { value: e, settled: true }),
+      );
+      await flush();
+      expect(seen.settled).toBe(false);
+      ac.abort(new Error('cancel'));
+      await flush();
+      expect(seen.settled).toBe(true);
+      expect(seen.value).toBe(ac.signal.reason);
+      release();
+    });
+  }
+});
