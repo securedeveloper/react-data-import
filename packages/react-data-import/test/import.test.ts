@@ -261,4 +261,65 @@ describe('one issue per cell (RDI-12)', () => {
     const err = await importFile('Name,Qty\nWidget,5\n', { schema, validate: z.object({ email: z.string() }), validation: 'stop' }).catch((e) => e);
     expect(err).toMatchObject({ code: 'VALIDATION_FAILED', details: { issues: [expect.objectContaining({ code: 'MAPPING_MISSING', field: 'email' })] } });
   });
+
+  describe('a field check wins over the row validator on the same field (RDI-36)', () => {
+    const mails = 'Name,E-mail\nAda,ada@x.org\nBob,x.org\n';
+    const hasAt = (v: unknown) => (String(v).includes('@') ? undefined : 'no @');
+    const schema = { fields: { name: {}, email: { aliases: ['E-mail'], validate: hasAt } } };
+    const fieldCheckIssue = { row: 3, field: 'email', column: 'E-mail', ref: 'B3', code: 'INVALID', message: 'no @', severity: 'error' };
+
+    it("a field check's issue wins over the row validator on the same field", async () => {
+      const r = await importFile(mails, { schema, validate: () => ({ field: 'email', message: 'bad email' }) });
+      expect(r.issues.filter((i) => i.row === 3)).toEqual([fieldCheckIssue]);
+      // Row 2 passed the field check: the validator's issue on email is kept.
+      expect(r.issues.filter((i) => i.row === 2)).toEqual([{ row: 2, field: 'email', column: 'E-mail', ref: 'B2', code: 'INVALID', message: 'bad email', severity: 'error' }]);
+      expect(r.data).toEqual([]);
+      expect(r.rowNumbers).toEqual([]);
+    });
+
+    it('the same with a Standard Schema validator (zod)', async () => {
+      const r = await importFile(mails, { schema, validate: z.object({ name: z.string(), email: z.string().email() }) });
+      expect(r.issues).toEqual([fieldCheckIssue]);
+      expect(r.data).toEqual([{ name: 'Ada', email: 'ada@x.org' }]);
+      expect(r.rowNumbers).toEqual([2]);
+    });
+
+    it('a validator warning on that field is dropped too', async () => {
+      const r = await importFile(mails, { schema, validate: () => ({ field: 'email', message: 'check the domain', severity: 'warning' }) });
+      expect(r.issues.filter((i) => i.row === 3)).toEqual([fieldCheckIssue]);
+      expect(r.issues.filter((i) => i.row === 2)).toEqual([expect.objectContaining({ field: 'email', message: 'check the domain', severity: 'warning' })]);
+      expect(r.data).toEqual([row({ name: 'Ada', email: 'ada@x.org' })]);
+      expect(r.rowNumbers).toEqual([2]);
+    });
+
+    it("kept: the validator's issues on other fields, without a field, and on the field where the check passed", async () => {
+      const validate = () => [
+        { field: 'email', message: 'check the domain', severity: 'warning' as const },
+        { field: 'name', message: 'short name', severity: 'warning' as const },
+        { field: 'name', message: 'no surname', severity: 'warning' as const },
+        { message: 'row note', severity: 'warning' as const },
+      ];
+      const r = await importFile(mails, { schema, validate });
+      expect(r.issues.filter((i) => i.row === 3).map((i) => [i.field, i.message])).toEqual([
+        ['email', 'no @'],
+        ['name', 'short name'],
+        ['name', 'no surname'],
+        [undefined, 'row note'],
+      ]);
+      expect(r.issues.filter((i) => i.row === 2).map((i) => [i.field, i.message])).toEqual([
+        ['email', 'check the domain'],
+        ['name', 'short name'],
+        ['name', 'no surname'],
+        [undefined, 'row note'],
+      ]);
+      expect(r.data).toEqual([row({ name: 'Ada', email: 'ada@x.org' })]);
+      expect(r.rowNumbers).toEqual([2]);
+    });
+
+    it("validation: 'stop' names only the field check's issue for that field", async () => {
+      const err = await importFile(mails, { schema, validate: z.object({ email: z.string().email() }), validation: 'stop' }).catch((e) => e);
+      expect(err).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Row 3 is not valid: no @' });
+      expect((err as { details: { issues: unknown[] } }).details.issues).toEqual([fieldCheckIssue]);
+    });
+  });
 });
