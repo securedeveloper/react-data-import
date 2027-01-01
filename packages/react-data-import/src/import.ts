@@ -291,18 +291,22 @@ async function validateRows<Row>(
       if (message !== undefined) found.push({ row: rowNumber, field, code: 'INVALID', message, severity: 'error' });
     }
     if (validator !== undefined) {
+      const fromValidator: ImportIssue[] = [];
       if (isStandard<Row>(validator)) {
         const r = await validator['~standard'].validate(row);
         if (r.issues) {
           for (const issue of r.issues) {
             const field = pathField(issue.path);
-            found.push({ row: rowNumber, ...(field !== undefined ? { field } : {}), code: 'INVALID', message: issue.message, severity: 'error' });
+            fromValidator.push({ row: rowNumber, ...(field !== undefined ? { field } : {}), code: 'INVALID', message: issue.message, severity: 'error' });
           }
         } else row = r.value;
       } else {
-        found.push(...toIssues(await validator(row as Row, { rowNumber, index: i }), rowNumber));
+        fromValidator.push(...toIssues(await validator(row as Row, { rowNumber, index: i }), rowNumber));
       }
       throwIfAborted(signal);
+      // One issue per cell: a field its field check rejected gets no validator issue in this row.
+      const rejected = found.length > 0 ? new Set(found.map((f) => f.field)) : undefined;
+      for (const f of fromValidator) if (rejected === undefined || f.field === undefined || !rejected.has(f.field)) found.push(f);
     }
     issues.push(...found.filter((f) => !blocked(f.field)).map((f) => locate(f, columns)));
     // Blocked fields' issues are dropped, but the row still fails: its engine error, or the validator, says so.

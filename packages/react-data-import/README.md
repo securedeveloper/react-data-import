@@ -305,7 +305,7 @@ Every problem that doesn't stop the import is an issue in `result.issues`. Rows 
 | `DATE_ORDER_AMBIGUOUS` | warning | a numeric date column could be day-first or month-first; set `locale.dateOrder` |
 | `FILES_IGNORED` | warning | `<DataImport>` got several files and imported the first |
 
-**One issue per cell.** For each row and field the first of `TYPE`, `REQUIRED`, the field check and the row validator wins. A field the engine already rejected (or that has no column) is not checked again, so a schema doesn't add "expected string, received null" on top of the real problem.
+**One issue per cell.** For each row and field the first of `TYPE`, `REQUIRED`, the field check and the row validator wins. A field the engine already rejected (or that has no column) is not checked again, so a schema doesn't add "expected string, received null" on top of the real problem. The row validator may report more than one issue on a field; they are all kept.
 
 **Issues point at the cell.** A validator issue on a field gets that field's `column` and `ref`, unless the validator set them.
 
