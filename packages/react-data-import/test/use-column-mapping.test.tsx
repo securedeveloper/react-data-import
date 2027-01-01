@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react';
+import { StrictMode, useReducer } from 'react';
 import { importFile, previewFile, useColumnMapping, type ImportResult, type ImportSchema, type UseColumnMapping } from '../src/index';
 
 const schema: ImportSchema = { fields: { email: { aliases: ['E-mail'], required: true }, name: { aliases: ['Full name'] }, phone: { required: true } } };
@@ -84,5 +85,54 @@ describe('useColumnMapping samples (RDI-12)', () => {
       ['Full name', ['Ada', 'Grace']],
       ['Telefon', []],
     ]);
+  });
+});
+
+describe('useColumnMapping with a schema written inline (RDI-33)', () => {
+  const file = 'E-mail,Name\nada@x.org,Ada\n';
+  type Api = { current: (UseColumnMapping & { rerender: () => void }) | null };
+  // The schema is a new object on every render, as in `useColumnMapping(result, { fields: { … } })`.
+  function Inline({ result, extra, api }: { result: ImportResult<unknown> | null; extra?: Record<string, object>; api: Api }) {
+    const [, rerender] = useReducer((n: number) => n + 1, 0);
+    const m = useColumnMapping(result, { fields: { email: { aliases: ['E-mail'], required: true }, name: {}, ...extra } });
+    api.current = { ...m, rerender };
+    return null;
+  }
+
+  for (const strict of [false, true]) {
+    it(`set() survives a re-render with an equal schema written inline${strict ? ' (StrictMode)' : ''}`, async () => {
+      const preview = await previewFile(file);
+      const api: Api = { current: null };
+      const el = <Inline result={preview} api={api} />;
+      render(strict ? <StrictMode>{el}</StrictMode> : el);
+      expect(api.current!.mapping.email).toBe('E-mail');
+      act(() => api.current!.set('email', 'Name'));
+      act(() => api.current!.rerender());
+      expect(api.current!.mapping.email).toBe('Name');
+      expect(api.current!.fields[0]!.column).toBe('Name');
+      expect(api.current!.columns.find((c) => c.key === 'Name')!.takenBy).toBe('email');
+    });
+  }
+
+  it('a schema whose fields change starts from its automatic mapping', async () => {
+    const preview = await previewFile(file);
+    for (const extra of [{ phone: {} }, { name: { aliases: ['Full name'] } }, { name: { required: true } }]) {
+      const api: Api = { current: null };
+      const { rerender } = render(<Inline result={preview} api={api} />);
+      act(() => api.current!.set('email', 'Name'));
+      rerender(<Inline result={preview} api={api} />);
+      expect(api.current!.mapping.email).toBe('Name');
+      rerender(<Inline result={preview} extra={extra} api={api} />);
+      expect(api.current!.mapping.email).toBe('E-mail');
+    }
+  });
+
+  it('a change of validate or type keeps the edits', async () => {
+    const preview = await previewFile(file);
+    const api: Api = { current: null };
+    const { rerender } = render(<Inline result={preview} api={api} />);
+    act(() => api.current!.set('email', 'Name'));
+    rerender(<Inline result={preview} extra={{ name: { type: 'string', validate: () => undefined } }} api={api} />);
+    expect(api.current!.mapping.email).toBe('Name');
   });
 });

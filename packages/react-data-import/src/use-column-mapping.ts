@@ -65,8 +65,15 @@ function sourceOf(result: ImportResult<unknown> | null, schema: ImportSchema): S
   return { columns, auto: { ...empty(), ...mapping } };
 }
 
+/** What sourceOf reads from the schema: field names in order, aliases, required. */
+function schemaKeyOf(schema: ImportSchema): string {
+  return JSON.stringify(Object.keys(schema.fields).map((n) => [n, schema.fields[n]!.aliases ?? null, schema.fields[n]!.required === true]));
+}
+
 export function useColumnMapping(result: ImportResult<unknown> | null, schema: ImportSchema): UseColumnMapping {
-  const source = useMemo(() => sourceOf(result, schema), [result, schema]);
+  // Keyed on the schema's content (schemaKey covers what sourceOf reads), not its identity: a schema written inline is a new object on every render.
+  const schemaKey = schemaKeyOf(schema);
+  const source = useMemo(() => sourceOf(result, schema), [result, schemaKey]);
   // The user's changes, tied to the source they were made for: a new result starts from its automatic mapping.
   const [edits, setEdits] = useState<{ source: Source; mapping: ColumnMapping } | null>(null);
   const mapping = edits && edits.source === source ? edits.mapping : source.auto;

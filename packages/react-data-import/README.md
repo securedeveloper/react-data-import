@@ -233,7 +233,7 @@ export function Importer() {
 
 ### `useColumnMapping`
 
-When a schema's required field has no matching column, `useDataImport` stops in `status: 'mapping'`, with the rows mapped so far and a `MAPPING_MISSING` issue. `useColumnMapping` holds the state of a mapping screen: `fields`, the file's `columns` with a few sample values each, the current `mapping`, `set(field, column)` and `missingRequired`. You render the controls. `applyMapping(mapping)` imports again from the bytes the hook kept, without reading the file again.
+When a schema's required field has no matching column, `useDataImport` stops in `status: 'mapping'`, with the rows mapped so far and a `MAPPING_MISSING` issue. `useColumnMapping` holds the state of a mapping screen: `fields`, the file's `columns` with a few sample values each, the current `mapping`, `set(field, column)` and `missingRequired`. You render the controls. `applyMapping(mapping)` imports again from the bytes the hook kept, without reading the file again. The schema may be written inline: the user's changes are kept until the result, or the schema's field names, aliases or required flags, change.
 
 <!-- example: examples/column-mapping.tsx -->
 ```tsx
