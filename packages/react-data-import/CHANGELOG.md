@@ -1,5 +1,19 @@
 # react-data-import
 
+## 1.3.0
+
+### Minor Changes
+
+- f4564c5: Behaviour change: with `validation: 'stop'` and a required field that has no column, `useDataImport` now reaches the `'mapping'` state instead of `'error'`, and `importFile` resolves with the `MAPPING_MISSING` issue instead of rejecting with `VALIDATION_FAILED` when rows fail only on that field (for example a row validator that requires it). The column can then be chosen with `useColumnMapping` and `applyMapping`, as without `'stop'`. Such rows are still left out of `data`. Rows that fail only on a required field without a column no longer stop the import; the first row that fails for another reason (an engine error such as `TYPE`, an error on a field that has a column, or an error without a field) still stops it with `VALIDATION_FAILED`, naming that row.
+
+### Patch Changes
+
+- 1bbe11a: Fix: `abort()` during the byte read now ends the import at once: `useDataImport` goes back to `'idle'` and the call rejects with the abort reason without waiting for the file to be read. The same holds for `importFile` and `previewFile` given a `File` or `Blob` and a `signal`. Before, the import settled only when the whole file had been read. The browser may still finish reading in the background; those bytes are dropped. If the read fails after the abort, the call rejects with the abort reason rather than the read error. Imports that are not aborted are unchanged.
+- 4075c71: Fix: `useColumnMapping` keeps the changes made with `set()` when the schema is written inline (a new object on every render). Before, every render started again from the automatic mapping, so a chosen column jumped back and `applyMapping` got the automatic mapping. The changes are reset when the result changes, or when the schema's field names, aliases or required flags change; a new schema object with the same content keeps them (use `reset()` to go back to the automatic mapping). Nothing changes for a schema that is the same object on every render.
+- 8fd166c: Fix: `useColumnMapping` no longer lists a kept column twice when the import renamed it to avoid a field name (for example a source column `email` kept as `email_2` because a field is called `email`, with `unmapped: 'keep'`). It is listed once under its own key, with its title, letter and samples, and choosing it gives a mapping that `applyMapping` accepts. Before, the list offered `email_2`, which `applyMapping` rejected with a `TypeError`, and `email` again without samples. Only keys of the file's own columns are offered.
+- 1616fa9: Fix: when a field check (`FieldSpec.validate`) rejects a cell, issues from the row validator on the same field in that row are no longer added: one issue per cell, as documented. Before, such a cell was reported twice (for example the field check's message and Zod's "Invalid email"), in `issues` and in `VALIDATION_FAILED`'s `details.issues` with `validation: 'stop'`. Which rows are valid does not change, and the row validator is still called for the row. Issues on other fields, issues without a field, and several issues from the row validator on one field are all kept as before.
+- b04f0d5: Validation no longer blocks the page for the whole file: `importFile` (and `useDataImport`) gives the browser a turn between rows about every 16 ms while field checks and the row validator run, so the page stays responsive and `abort()` or the `signal` takes effect after the current row instead of after the last one. Results are unchanged, and a validation that finishes within 16 ms is not interrupted. The abort signal is now read on every row, so an abort between rows is never missed. A single validate call that itself runs long still blocks until it returns. The check costs a little time on every row: in our measurements about 6 % with a fast row validator (Zod, 100,000 rows, about 11 ms in all) and about 1 % with field checks only.
+
 ## 1.2.1
 
 ### Patch Changes
